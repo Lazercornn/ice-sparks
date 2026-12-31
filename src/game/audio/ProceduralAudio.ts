@@ -83,11 +83,27 @@ export class ProceduralAudio {
   }
 
   toggleMute(): boolean {
-    this.muted = !this.muted;
+    this.setSettings(this.volume, !this.muted);
+    return this.muted;
+  }
+
+  /** Применяет громкость [0..1] и состояние Mute из меню паузы или сохранения. */
+  setSettings(volume: number, muted: boolean): void {
+    this.volume = clamp01(volume);
+    this.muted = muted;
     if (this.ctx && this.master) {
       this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.03);
     }
-    return this.muted;
+  }
+
+  /** При постановке игры на паузу мягко глушит непрерывные петли коньков/гринда. */
+  silenceContinuousLoops(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.scrapeGain?.gain.setTargetAtTime(0, now, 0.02);
+    this.brakeGain?.gain.setTargetAtTime(0, now, 0.02);
+    this.grindGain?.gain.setTargetAtTime(0, now, 0.02);
   }
 
   /** Каждый кадр: непрерывные параметры скрежета, торможения и гринда (без аллокаций). */
@@ -331,6 +347,64 @@ export class ProceduralAudio {
       osc.start(t0);
       osc.stop(t0 + 0.23);
     }
+  }
+
+  /** Свистящее падение и хрустальный взрыв «Ледяной кометы». */
+  playCometImpact(claimed = false): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running' || !this.master) return;
+    const now = ctx.currentTime;
+    if (claimed) {
+      const chord = [783.99, 1046.5, 1318.51, 1567.98, 2093.0];
+      for (let i = 0; i < chord.length; i++) {
+        const f = chord[i] ?? 1046.5;
+        const t0 = now + i * 0.032;
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f, t0);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(0.12, t0 + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.34);
+        osc.connect(g).connect(this.master);
+        osc.start(t0);
+        osc.stop(t0 + 0.35);
+      }
+      return;
+    }
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1250, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.22);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.09, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+    osc.connect(g).connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.27);
+  }
+
+  /** Мягкий далёкий хлопок и искристый шлейф праздничного салюта на 100%. */
+  playFireworkPop(): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running' || !this.master || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.playbackRate.value = 1.6;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.4;
+    bp.frequency.setValueAtTime(2800, now);
+    bp.frequency.exponentialRampToValueAtTime(900, now + 0.16);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.075, now + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    src.connect(bp).connect(g).connect(this.master);
+    src.start(now, Math.random() * 1.2);
+    src.stop(now + 0.24);
   }
 
   playWall(impact: number): void {

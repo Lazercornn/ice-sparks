@@ -41,12 +41,18 @@ describe('SaveSystem: сохранение, восстановление и за
     data.equippedSkateId = 'figure';
     data.unlockedSlots = ['slot_01_first_lantern', 'slot_02_wooden_ramp'];
     data.collectedOrbs = ['orb_1', 'orb_2'];
+    data.prestigeLevel = 2;
+    data.soundVolume = 0.45;
+    data.soundMuted = true;
 
     expect(sys.save(data)).toBe(true);
     const loaded = sys.load();
     expect(loaded.version).toBe(CURRENT_SAVE_VERSION);
     expect(loaded.sparks).toBe(4320);
     expect(loaded.bestCombo).toBe(1280);
+    expect(loaded.prestigeLevel).toBe(2);
+    expect(loaded.soundVolume).toBeCloseTo(0.45, 5);
+    expect(loaded.soundMuted).toBe(true);
     expect(loaded.upgradeLevels.speed).toBe(4);
     expect(loaded.equippedSkateId).toBe('figure');
     expect(loaded.unlockedSlots).toEqual(['slot_01_first_lantern', 'slot_02_wooden_ramp']);
@@ -69,6 +75,9 @@ describe('SaveSystem: сохранение, восстановление и за
       version: 1,
       sparks: -9999,
       bestCombo: Number.NaN,
+      prestigeLevel: -5,
+      soundVolume: 4.5,
+      soundMuted: 'invalid',
       upgradeLevels: { speed: 99, jump: -3, spin: 'bad', comboTimer: 5 },
       ownedSkates: ['hockey', 'unknown_rocket_skate'],
       equippedSkateId: 'unowned_crystal',
@@ -78,6 +87,9 @@ describe('SaveSystem: сохранение, восстановление и за
 
     expect(dirty.sparks).toBe(0);
     expect(dirty.bestCombo).toBe(0);
+    expect(dirty.prestigeLevel).toBe(0);
+    expect(dirty.soundVolume).toBe(1);
+    expect(dirty.soundMuted).toBe(false);
     expect(dirty.upgradeLevels.speed).toBe(8);
     expect(dirty.upgradeLevels.jump).toBe(0);
     expect(dirty.upgradeLevels.spin).toBe(0);

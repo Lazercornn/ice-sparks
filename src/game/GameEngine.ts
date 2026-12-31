@@ -7,6 +7,7 @@ import { InputManager, KeyboardSource } from '../core/InputManager';
 import { DEFAULT_RINKS, DEFAULT_TRICKS } from '../data/schema';
 import {
   calcAudienceComboBonus,
+  calcCometRewardSparks,
   calcGlobalIncomeMultiplier,
   calcPassiveIncomePerSec,
   calcRinkProgress,
@@ -21,6 +22,7 @@ import { TrickDetector } from './tricks/TrickDetector';
 import { ComboSystem, type ComboStepContext } from './tricks/ComboSystem';
 import { PondWorld } from './entities/PondWorld';
 import { WorldObjectManager } from './entities/WorldObjectManager';
+import { CometEventSystem } from './entities/CometEventSystem';
 import { SkaterMesh, type SkaterVisualInput } from './entities/SkaterMesh';
 import { LandingRing } from './vfx/LandingRing';
 import { IceTrailSystem } from './vfx/IceTrailSystem';
@@ -30,12 +32,12 @@ import { CameraController } from './camera/CameraController';
 import { ProceduralAudio } from './audio/ProceduralAudio';
 
 const START_X = 0;
-const START_Z = 8.5;
+const START_Z = 11.2;
 const STATS_INTERVAL = 0.25;
 
 /**
- * Фасад движка: жизненный цикл WebGLRenderer, сцены, цикла, атмосферы и живого катка.
- * mount()/destroy() идемпотентны — переживают двойной mount React StrictMode.
+ * Фасад движка: жизненный цикл WebGLRenderer, сцены, цикла, атмосферы, комет, салюта на 100%,
+ * орбитальной камеры стартового экрана и меню паузы.
  */
 export class GameEngine {
   private readonly bus: EventBus<GameEvents>;
@@ -48,6 +50,7 @@ export class GameEngine {
   private cameraCtl: CameraController | null = null;
   private world: PondWorld | null = null;
   private objects: WorldObjectManager | null = null;
+  private comets: CometEventSystem | null = null;
   private atmosphere = new AtmosphereController();
   private particles: ParticlePool | null = null;
   private skaterMesh: SkaterMesh | null = null;
@@ -96,6 +99,7 @@ export class GameEngine {
     timerNorm: 0,
     onHold: false,
     inLightZone: false,
+    cometBoostSec: 0,
     incomeMultiplier: 1,
   };
   private readonly stats: DebugStats = {
@@ -113,20 +117,27 @@ export class GameEngine {
     carve: 0,
     comboMult: 1,
     rinkProgress: 0,
+    prestigeLevel: 0,
     hitboxes: false,
     audio: 'locked',
   };
 
   private time = 0;
+  private started = false;
+  private paused = false;
+  private fireworkTimer = 1.6;
+  private fireworkSeq = 0;
   private passiveTimer = 0;
   private passivePerSec = 0;
   private rinkProgress = 0;
+  private prestigeLevel = 0;
   private currentZoneMult = 1.0;
   private statsTimer = 0;
   private statsFrames = 0;
   private statsAccum = 0;
   private gradeSeq = 0;
   private wasComboActive = false;
+  private wasCometHudActive = false;
   private audioAnnounced = false;
 
   constructor(bus: EventBus<GameEvents>) {
@@ -154,7 +165,7 @@ export class GameEngine {
     this.renderer = renderer;
 
     const scene = new THREE.Scene();
-    const fog = new THREE.Fog('#C7D5E2', 40, 140);
+    const fog = new THREE.Fog('#C7D5E2', 52, 180);
     scene.fog = fog;
     this.scene = scene;
     this.fog = fog;
@@ -165,16 +176,16 @@ export class GameEngine {
     this.hemiLight = hemi;
 
     const sun = new THREE.DirectionalLight('#E6EEF5', 1.55);
-    sun.position.set(-18, 26, 14);
+    sun.position.set(-22, 32, 18);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
     const sc = sun.shadow.camera;
-    sc.left = -30;
-    sc.right = 30;
-    sc.top = 26;
-    sc.bottom = -26;
+    sc.left = -38;
+    sc.right = 38;
+    sc.top = 32;
+    sc.bottom = -32;
     sc.near = 1;
-    sc.far = 80;
+    sc.far = 96;
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.02;
     scene.add(sun);
@@ -188,6 +199,9 @@ export class GameEngine {
     this.objects = new WorldObjectManager(rink, DEFAULT_TRICKS.grind.magnetRadius);
     scene.add(this.objects.group);
 
+    this.comets = new CometEventSystem(this.physics.tuning.arenaRadiusX, this.physics.tuning.arenaRadiusZ);
+    scene.add(this.comets.group);
+
     this.trails = new IceTrailSystem();
     scene.add(this.trails.group);
     this.ring = new LandingRing();
@@ -200,6 +214,11 @@ export class GameEngine {
     const aspect = (container.clientWidth || 1) / (container.clientHeight || 1);
     this.cameraCtl = new CameraController(aspect);
 
+    const initStore = useGameStore.getState();
+    this.started = initStore.gameStarted;
+    this.paused = initStore.paused;
+    this.audio.setSettings(initStore.soundVolume, initStore.soundMuted);
+
     this.applyFullProgressionFromStore(true);
     this.resetSkater();
 
@@ -211,9 +230,27 @@ export class GameEngine {
     window.addEventListener('pointerdown', this.onUserGesture);
 
     this.unsubscribers.push(
+      this.bus.on('shell:startGame', () => {
+        this.started = true;
+        this.paused = false;
+        this.keyboard.releaseAll();
+        this.unlockAudioOnce();
+      }),
+      this.bus.on('shell:setPaused', ({ paused }) => {
+        this.paused = paused;
+        this.keyboard.releaseAll();
+        if (paused) this.audio.silenceContinuousLoops();
+      }),
+      this.bus.on('audio:setSettings', ({ volume, muted }) => {
+        this.audio.unlock();
+        this.audio.setSettings(volume, muted);
+      }),
       this.bus.on('debug:resetSkater', () => this.resetSkater()),
       this.bus.on('debug:toggleHitboxes', () => {
         this.objects?.toggleHitboxes();
+      }),
+      this.bus.on('debug:spawnComet', () => {
+        this.comets?.spawnNow(this.physics.x, this.physics.z);
       }),
       this.bus.on('progression:statsChanged', () => {
         this.syncEconomyModifiers();
@@ -226,6 +263,7 @@ export class GameEngine {
         this.particles?.emitSpawnPop(this.physics.x, this.physics.y + 0.5, this.physics.z, 22);
       }),
       this.bus.on('progression:slotPurchased', ({ slotId, animate }) => {
+        const prevProgress = this.rinkProgress;
         const slot = this.objects?.unlockSlot(slotId, animate) ?? null;
         if (this.objects) {
           this.physics.setWorldObjects(this.objects.activeRamps, this.objects.activeRails);
@@ -235,13 +273,24 @@ export class GameEngine {
         this.audio.playPurchaseChime(true);
         if (slot) {
           this.particles?.emitSpawnPop(slot.focus.x, slot.focus.y, slot.focus.z, 36);
-          // Если игрок не держит клавишу движения прямо сейчас — мягко показываем новый объект (1.2 с).
           if (!this.input.hasActivity) {
             this.cameraCtl?.startShowcase(slot.focus.x, slot.focus.z, 1.2);
           }
         }
+        // Кульминация на 100%: праздничный залп салюта сразу при покупке 14-го слота!
+        if (prevProgress < 1.0 && this.rinkProgress >= 1.0 - 1e-6) {
+          this.launchCelebrationSalute();
+        }
+      }),
+      this.bus.on('progression:prestige', () => {
+        this.comets?.reset();
+        this.applyFullProgressionFromStore(false);
+        this.resetSkater();
+        this.audio.playCometImpact(true);
+        this.particles?.emitSpawnPop(START_X, 0.8, START_Z, 44);
       }),
       this.bus.on('progression:reset', () => {
+        this.comets?.reset();
         this.applyFullProgressionFromStore(true);
         this.resetSkater();
       }),
@@ -268,6 +317,7 @@ export class GameEngine {
 
     this.world?.dispose();
     this.objects?.dispose();
+    this.comets?.dispose();
     this.particles?.dispose();
     this.skaterMesh?.dispose();
     this.ring?.dispose();
@@ -275,6 +325,7 @@ export class GameEngine {
     this.audio.dispose();
     this.world = null;
     this.objects = null;
+    this.comets = null;
     this.particles = null;
     this.skaterMesh = null;
     this.ring = null;
@@ -295,6 +346,19 @@ export class GameEngine {
   }
 
   // ---------------------------------------------------------------------------
+
+  private launchCelebrationSalute(): void {
+    const pz = this.physics.z;
+    const px = this.physics.x;
+    // Залпы и у главной ёлки на севере, и в верхней трети текущего кадра игрока!
+    this.particles?.emitFireworkBurst(-7.5, 4.8, -18.5, 0);
+    this.particles?.emitFireworkBurst(0, 5.6, -20.0, 1);
+    this.particles?.emitFireworkBurst(7.5, 4.8, -18.5, 2);
+    this.particles?.emitFireworkBurst(px - 5.5, 4.2, Math.max(-20, pz - 9.5), 3);
+    this.particles?.emitFireworkBurst(px + 5.5, 4.4, Math.max(-20, pz - 9.5), 0);
+    this.audio.playFireworkPop();
+    this.fireworkTimer = 1.1;
+  }
 
   private applyFullProgressionFromStore(immediateAtmosphere: boolean): void {
     const s = useGameStore.getState();
@@ -317,12 +381,14 @@ export class GameEngine {
     this.physics.setStatScales(speedScale, jumpScale, spinScale);
     this.tricks.setSpinRateScale(spinScale);
 
-    const incomeMult = calcGlobalIncomeMultiplier(s.equippedSkateId, s.unlockedSlots);
-    const audienceBonus = calcAudienceComboBonus(s.unlockedSlots);
+    const rink = DEFAULT_RINKS.rinks[0]!;
+    this.prestigeLevel = s.prestigeLevel;
+    const incomeMult = calcGlobalIncomeMultiplier(s.equippedSkateId, s.unlockedSlots, rink, s.prestigeLevel);
+    const audienceBonus = calcAudienceComboBonus(s.unlockedSlots, rink);
     this.combo.setEconomyModifiers(comboSec, incomeMult, audienceBonus);
 
-    this.passivePerSec = calcPassiveIncomePerSec(s.equippedSkateId, s.unlockedSlots);
-    this.rinkProgress = calcRinkProgress(s.unlockedSlots);
+    this.passivePerSec = calcPassiveIncomePerSec(s.equippedSkateId, s.unlockedSlots, rink, s.prestigeLevel);
+    this.rinkProgress = calcRinkProgress(s.unlockedSlots, rink);
   }
 
   private syncSkateVisuals(): void {
@@ -346,22 +412,43 @@ export class GameEngine {
     this.emitComboTick();
   }
 
-  private readonly onUserGesture = (e: Event): void => {
-    if (e instanceof KeyboardEvent) {
-      if (e.code === 'KeyM' && !e.repeat) {
-        this.audio.unlock();
-        this.audio.toggleMute();
-        return;
-      }
-      if (e.code === 'F9') return;
-    }
-    if (this.audio.status === 'running') return;
+  private unlockAudioOnce(): void {
+    const s = useGameStore.getState();
     const ok = this.audio.unlock();
+    this.audio.setSettings(s.soundVolume, s.soundMuted);
     if (!this.audioAnnounced) {
       this.audioAnnounced = true;
       this.bus.emit('audio:unlocked', { ok });
     }
+  }
+
+  private readonly onUserGesture = (e: Event): void => {
+    if (e instanceof KeyboardEvent) {
+      if (e.code === 'KeyM' && !e.repeat) {
+        this.unlockAudioOnce();
+        useGameStore.getState().toggleSoundMuted();
+        return;
+      }
+      if (e.code === 'F9' || e.code === 'Escape') return;
+    }
+    if (this.audio.status !== 'running') {
+      this.unlockAudioOnce();
+    }
   };
+
+  private tryClaimCometOnTrick(): void {
+    if (!this.comets || !this.comets.isZoneActive) return;
+    const p = this.physics;
+    if (this.comets.tryClaimInZone(p.x, p.z, this.particles)) {
+      const s = useGameStore.getState();
+      const reward = calcCometRewardSparks(s.equippedSkateId, s.unlockedSlots, DEFAULT_RINKS.rinks[0]!, s.prestigeLevel);
+      this.audio.playCometImpact(true);
+      this.combo.setCometMultiplierBonus(2);
+      this.awardTrick('comet_burst', 'Комета +2×', 25, 'perfect');
+      this.emitGrade('perfect', 'Ледяная комета!', `+${reward.toLocaleString('ru-RU')} Искр · +2× на 10с`);
+      this.bus.emit('comet:claimed', { sparks: reward, boostSec: 10 });
+    }
+  }
 
   private awardTrick(trickId: string, label: string, rawPoints: number, quality: LandingQuality = 'none'): void {
     const payload = this.combo.registerTrick(trickId, label, rawPoints, quality, this.currentZoneMult);
@@ -413,8 +500,13 @@ export class GameEngine {
   }
 
   private fixedUpdate(dt: number): void {
+    // На стартовом экране и в меню паузы физика и таймеры заморожены.
+    if (!this.started || this.paused) {
+      this.input.tick(dt);
+      return;
+    }
+
     const cmd = this.input.sample();
-    // Любое нажатие клавиши движения мгновенно прерывает Build Showcase камеру!
     if (this.input.hasActivity && this.cameraCtl?.isShowcasing) {
       this.cameraCtl.cancelShowcase();
     }
@@ -425,9 +517,30 @@ export class GameEngine {
     const maxSp = p.effectiveMaxSpeed;
     this.tricks.tickCooldowns(dt);
 
+    // Случайное событие «Ледяные кометы» и временный буст +2× на 10 сек.
+    if (this.comets) {
+      const impacted = this.comets.step(dt, p.x, p.z, this.particles);
+      if (impacted) this.audio.playCometImpact(false);
+      this.combo.setCometMultiplierBonus(this.comets.boostRemainingSec > 0 ? 2 : 0);
+    }
+
+    // Периодические залпы праздничного салюта на 100% застройки пруда (в верхней части обзора камеры 40°)!
+    if (this.rinkProgress >= 1.0 - 1e-6) {
+      this.fireworkTimer -= dt;
+      if (this.fireworkTimer <= 0) {
+        this.fireworkTimer = 1.5 + Math.random() * 1.1;
+        const seq = this.fireworkSeq++;
+        const nearPlayer = seq % 2 === 0;
+        const fx = nearPlayer ? p.x + (Math.random() - 0.5) * 15 : (Math.random() - 0.5) * 26;
+        const fy = nearPlayer ? 3.6 + Math.random() * 2.0 : 4.2 + Math.random() * 2.4;
+        const fz = nearPlayer ? Math.max(-21, p.z - 8.5 - Math.random() * 4.5) : -15.5 - Math.random() * 6.0;
+        this.particles?.emitFireworkBurst(fx, fy, fz, seq);
+        this.audio.playFireworkPop();
+      }
+    }
+
     this.currentZoneMult = this.objects?.getLanternMultiplierAt(p.x, p.z) ?? 1.0;
 
-    // Сбор стартовой онбординг-дуги из 6 Искр.
     const pickedOrb = this.objects?.checkOrbPickup(p.x, p.z);
     if (pickedOrb) {
       this.audio.playPurchaseChime(false);
@@ -435,7 +548,6 @@ export class GameEngine {
       this.bus.emit('orb:collected', { orbId: pickedOrb.id, sparks: pickedOrb.sparks });
     }
 
-    // Проезд сквозь световую арку: рефреш таймера комбо + +1×!
     const passedArch = this.objects?.checkArchPass(p.prevX, p.prevZ, p.x, p.z, dt);
     if (passedArch) {
       const payload = this.combo.passLightArch(passedArch.id, 15, this.currentZoneMult);
@@ -450,6 +562,7 @@ export class GameEngine {
       this.skaterMesh?.onJump();
       this.audio.playJump();
       this.awardTrick('ramp_launch', 'Трамплин', bs.rampLaunch);
+      this.tryClaimCometOnTrick();
       this.bus.emit('skater:jump', { speed: p.speed });
     }
 
@@ -461,6 +574,7 @@ export class GameEngine {
       if (r.railJumped) {
         this.awardTrick('rail_transfer', 'Перепрыжка', bs.railTransfer);
       }
+      this.tryClaimCometOnTrick();
       this.bus.emit('skater:jump', { speed: p.speed });
     }
 
@@ -468,6 +582,7 @@ export class GameEngine {
       this.resolveAirSpinOnContact(true);
       this.audio.playGrindLatch();
       this.awardTrick(`grind_${r.grindRailId}`, 'Гринд', bs.grindEntry);
+      this.tryClaimCometOnTrick();
       this.bus.emit('skater:grindStart', { railId: r.grindRailId, speed: p.speed });
     }
 
@@ -481,6 +596,7 @@ export class GameEngine {
 
     if (r.landed) {
       const quality = this.resolveAirSpinOnContact(false);
+      if (quality !== 'none') this.tryClaimCometOnTrick();
       this.skaterMesh?.onLand(r.landImpact);
       this.audio.playLand(r.landImpact, quality);
       this.particles?.emitLandingBurst(p.x, p.y, p.z, r.landImpact);
@@ -491,6 +607,7 @@ export class GameEngine {
       if (r.brakeStartSpeed > 3) this.audio.playBrakeBurst(r.brakeStartSpeed, maxSp);
       if (this.tricks.checkHockeyStopTrick(r.brakeStartSpeed)) {
         this.awardTrick('hockey_stop', 'Снежный веер', bs.hockeyStop);
+        this.tryClaimCometOnTrick();
       }
       this.bus.emit('skater:brakeStart', { speed: r.brakeStartSpeed });
     }
@@ -503,6 +620,7 @@ export class GameEngine {
 
     if (this.tricks.stepCarveGlue(p.carve, p.speed, p.tuning.carveMinSpeed, p.state === 'grounded' && p.y < 0.05, dt)) {
       this.awardTrick('carve_arc', 'Глубокая дуга', bs.carveArc);
+      this.tryClaimCometOnTrick();
     }
 
     if (r.wallHit) {
@@ -510,7 +628,6 @@ export class GameEngine {
       this.bus.emit('skater:wall', { impact: r.wallImpact });
     }
 
-    // Таймер комбо и чистый банкинг (+ реакция зрителей на ×4+).
     this.comboCtx.airborne = p.state === 'airborne';
     this.comboCtx.grinding = p.state === 'grinding';
     this.comboCtx.braking = p.state === 'braking';
@@ -522,12 +639,12 @@ export class GameEngine {
       this.audio.playComboBank(banked.multiplier, false);
       this.bus.emit('combo:banked', banked);
     }
-    if (this.combo.active || this.wasComboActive) {
+    const boostSec = this.comets?.boostRemainingSec ?? 0;
+    if (this.combo.active || this.wasComboActive || boostSec > 0) {
       this.emitComboTick();
-      this.wasComboActive = this.combo.active;
+      this.wasComboActive = this.combo.active || boostSec > 0;
     }
 
-    // Дискретный тик пассивного дохода ровно раз в 1.0 с (AGENT_RULES §2.3).
     this.passiveTimer += dt;
     if (this.passiveTimer >= 1.0) {
       this.passiveTimer -= 1.0;
@@ -547,6 +664,7 @@ export class GameEngine {
     m.timerNorm = this.combo.timerNorm;
     m.onHold = this.combo.onHold;
     m.inLightZone = this.currentZoneMult > 1.01;
+    m.cometBoostSec = this.comets?.boostRemainingSec ?? 0;
     m.incomeMultiplier = this.combo.currentIncomeMultiplier * this.currentZoneMult;
     this.bus.emit('combo:tick', m);
   }
@@ -575,23 +693,29 @@ export class GameEngine {
     const scene = this.scene;
     const camCtl = this.cameraCtl;
     if (!renderer || !scene || !camCtl) return;
-    this.time += frameDt;
+
+    const activeDt = this.paused ? 0 : frameDt;
+    this.time += activeDt;
+
     const p = this.physics;
-    p.interpolate(alpha, this.interp);
+    p.interpolate(this.paused ? 1 : alpha, this.interp);
     this.fillVisual();
     const v = this.visual;
 
-    this.skaterMesh?.update(v, frameDt);
+    this.skaterMesh?.update(v, activeDt);
     const surfaceY = this.objects?.surfaceHeightAt(v.x, v.z, v.y) ?? 0;
     this.ring?.update(v.x, v.y, v.z, this.time, surfaceY);
     const onPureIce = (p.state === 'grounded' || p.state === 'braking') && v.y < 0.03;
-    this.trails?.update(v.x, v.z, v.heading, v.vx, v.vz, onPureIce, p.state === 'braking', this.time);
-    this.particles?.update(frameDt);
-    this.objects?.update(frameDt, this.time);
+    if (!this.paused) {
+      this.trails?.update(v.x, v.z, v.heading, v.vx, v.vz, onPureIce, p.state === 'braking', this.time);
+      this.particles?.update(frameDt);
+      this.objects?.update(frameDt, this.time);
+      this.world?.update(frameDt, v.x, v.z);
+    }
 
     if (this.world && this.fog && this.dirLight && this.hemiLight) {
       this.atmosphere.update(
-        frameDt,
+        activeDt,
         this.time,
         this.world.skyUniforms,
         this.fog,
@@ -602,16 +726,31 @@ export class GameEngine {
       );
     }
 
-    camCtl.update(frameDt, v.x, v.y, v.z, v.vx, v.vz, p.effectiveMaxSpeed, p.state === 'grinding');
-    this.world?.update(frameDt, v.x, v.z);
-    this.audio.update(
-      v.speed,
-      p.effectiveMaxSpeed,
-      p.carve,
-      p.state === 'airborne',
-      p.state === 'braking',
-      p.state === 'grinding',
-    );
+    if (!this.started) {
+      // Живая 3D-сцена с плавным орбитальным облётом на Стартовом экране!
+      camCtl.updateOrbit(frameDt, 0, -1.0);
+    } else if (!this.paused) {
+      camCtl.update(frameDt, v.x, v.y, v.z, v.vx, v.vz, p.effectiveMaxSpeed, p.state === 'grinding');
+    }
+
+    if (this.comets && this.started) {
+      const ch = this.comets.updateVisuals(this.time, camCtl.camera);
+      if (ch.active || ch.boostRemainingSec > 0 || this.wasCometHudActive) {
+        this.bus.emit('comet:hud', ch);
+        this.wasCometHudActive = ch.active || ch.boostRemainingSec > 0;
+      }
+    }
+
+    if (this.started && !this.paused) {
+      this.audio.update(
+        v.speed,
+        p.effectiveMaxSpeed,
+        p.carve,
+        p.state === 'airborne',
+        p.state === 'braking',
+        p.state === 'grinding',
+      );
+    }
 
     renderer.render(scene, camCtl.camera);
     this.collectStats(frameDt);
@@ -638,6 +777,7 @@ export class GameEngine {
     s.carve = p.carve;
     s.comboMult = this.combo.active ? this.combo.multiplier : 1;
     s.rinkProgress = Math.round(this.rinkProgress * 100);
+    s.prestigeLevel = this.prestigeLevel;
     s.hitboxes = this.objects?.hitboxesVisible ?? false;
     s.audio = this.audio.isMuted ? 'muted' : this.audio.status;
     this.bus.emit('debug:stats', s);

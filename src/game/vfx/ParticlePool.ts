@@ -6,7 +6,14 @@ import { clamp01 } from '../../shared/math';
  * Обслуживает: ледяную крошку Hockey Stop и приземления, искры гринда по перилам, звёздную вспышку Perfect.
  */
 
-const POOL_SIZE = 480;
+const POOL_SIZE = 640;
+
+const FIREWORK_PALETTES = [
+  [0x4fffb0, 0x5ce1e6, 0xffffff],
+  [0xffd166, 0xff7b54, 0xfff3b0],
+  [0xff4d94, 0xa855f7, 0xfef08a],
+  [0x7fe5ff, 0x38bdf8, 0xfde047],
+] as const;
 
 export class ParticlePool {
   readonly mesh: THREE.InstancedMesh;
@@ -171,6 +178,75 @@ export class ParticlePool {
         0.065 + Math.random() * 0.05,
         8.0,
         2.4,
+        hex,
+      );
+    }
+  }
+
+  /** Сферический залп праздничного салюта в небе на 100% застройки (0 аллокаций). */
+  emitFireworkBurst(x: number, y: number, z: number, paletteIdx = 0): void {
+    const pal = FIREWORK_PALETTES[Math.abs(paletteIdx) % FIREWORK_PALETTES.length]!;
+    const count = 56;
+    for (let i = 0; i < count; i++) {
+      const u = Math.random() * 2 - 1;
+      const theta = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.max(0, 1 - u * u));
+      const sp = 4.6 + Math.random() * 5.8;
+      const hex = pal[i % pal.length]!;
+      this.spawn(
+        x,
+        y,
+        z,
+        Math.cos(theta) * r * sp,
+        u * sp * 0.75 + 1.2,
+        Math.sin(theta) * r * sp,
+        0.95 + Math.random() * 0.5,
+        0.16 + Math.random() * 0.1,
+        3.2,
+        1.4,
+        hex,
+      );
+    }
+  }
+
+  /** Светящийся шлейф падающей «Ледяной кометы». */
+  emitCometTrail(x: number, y: number, z: number): void {
+    for (let i = 0; i < 4; i++) {
+      const hex = i % 2 === 0 ? 0x7fe5ff : 0xffd166;
+      this.spawn(
+        x + (Math.random() - 0.5) * 0.35,
+        y + (Math.random() - 0.5) * 0.35,
+        z + (Math.random() - 0.5) * 0.35,
+        (Math.random() - 0.5) * 1.6,
+        0.6 + Math.random() * 1.4,
+        (Math.random() - 0.5) * 1.6,
+        0.34 + Math.random() * 0.22,
+        0.1 + Math.random() * 0.07,
+        2.0,
+        2.2,
+        hex,
+      );
+    }
+  }
+
+  /** Мощный взрыв Искр при активации трюка в зоне кометы. */
+  emitCometExplosion(x: number, z: number): void {
+    const count = 48;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.15;
+      const sp = 3.0 + Math.random() * 6.5;
+      const hex = i % 3 === 0 ? 0x5ce1e6 : i % 3 === 1 ? 0xffd166 : 0x4fffb0;
+      this.spawn(
+        x + Math.cos(ang) * 0.4,
+        0.25 + Math.random() * 0.4,
+        z + Math.sin(ang) * 0.4,
+        Math.cos(ang) * sp,
+        3.2 + Math.random() * 4.8,
+        Math.sin(ang) * sp,
+        0.55 + Math.random() * 0.35,
+        0.09 + Math.random() * 0.06,
+        7.5,
+        2.0,
         hex,
       );
     }

@@ -444,19 +444,19 @@ export class WorldObjectManager {
         this.populateBorderGarlands(slotGroup, px, pz);
         break;
       case 'audience':
-        this.populateAudienceBenches(slotGroup, px, pz);
+        this.populateAudienceBenches(slotGroup);
         break;
       case 'arch':
         if (spec.arch) this.populateLightArch(slotGroup, px, pz, spec.arch);
         break;
       case 'kiosk':
-        this.populateCocoaKiosk(slotGroup, px, pz);
+        this.populateCocoaKiosk(slotGroup);
         break;
       case 'snowman_tribune':
-        this.populateSnowmanTribune(slotGroup, px, pz);
+        this.populateSnowmanTribune(slotGroup);
         break;
       case 'grand_tree':
-        this.populateGrandTree(slotGroup, px, pz);
+        this.populateGrandTree(slotGroup);
         break;
     }
 
@@ -640,18 +640,20 @@ export class WorldObjectManager {
   }
 
   private populateTreeGrove(group: THREE.Group, ox: number, oz: number): void {
-    // Строго северный, северо-западный и северо-восточный периметры (не перекрывают южную камеру).
+    // Строго северный, северо-западный и северо-восточный периметры увеличенного (+30%) пруда.
+    const sx = this.rink.pondRadiusX / 22;
+    const sz = this.rink.pondRadiusZ / 15;
     const spots = [
-      { x: -19.5, z: -11.5, s: 1.1 },
-      { x: -15.8, z: -14.2, s: 1.25 },
-      { x: -12.0, z: -16.2, s: 0.95 },
-      { x: -5.5, z: -17.4, s: 1.15 },
-      { x: 5.8, z: -17.2, s: 1.1 },
-      { x: 11.8, z: -16.0, s: 1.2 },
-      { x: 16.8, z: -13.6, s: 1.0 },
-      { x: 20.4, z: -9.8, s: 1.15 },
-      { x: -22.6, z: -5.5, s: 1.05 },
-      { x: 22.8, z: -4.5, s: 1.05 },
+      { x: -19.5 * sx, z: -11.5 * sz, s: 1.15 },
+      { x: -15.8 * sx, z: -14.2 * sz, s: 1.3 },
+      { x: -12.0 * sx, z: -16.2 * sz, s: 1.0 },
+      { x: -5.5 * sx, z: -17.4 * sz, s: 1.2 },
+      { x: 5.8 * sx, z: -17.2 * sz, s: 1.15 },
+      { x: 11.8 * sx, z: -16.0 * sz, s: 1.25 },
+      { x: 16.8 * sx, z: -13.6 * sz, s: 1.05 },
+      { x: 20.4 * sx, z: -9.8 * sz, s: 1.2 },
+      { x: -22.6 * sx, z: -5.5 * sz, s: 1.1 },
+      { x: 22.8 * sx, z: -4.5 * sz, s: 1.1 },
     ];
     const opaque: THREE.BufferGeometry[] = [];
     for (const sp of spots) {
@@ -666,7 +668,7 @@ export class WorldObjectManager {
     const bulbs: THREE.BufferGeometry[] = [];
     const rx = this.rink.pondRadiusX * 1.03;
     const rz = this.rink.pondRadiusZ * 1.03;
-    const count = 20;
+    const count = 24;
     for (let i = 0; i <= count; i++) {
       // Дуга от запада через север до востока (ang ∈ [0.95*PI .. 2.05*PI]).
       const ang = Math.PI * (0.95 + (i / count) * 1.1);
@@ -676,7 +678,7 @@ export class WorldObjectManager {
       post.translate(x, 0.42, z);
       opaque.push(post);
 
-      const bulb = new THREE.OctahedronGeometry(0.13, 0).toNonIndexed();
+      const bulb = new THREE.OctahedronGeometry(0.14, 0).toNonIndexed();
       if (bulb.getAttribute('uv')) bulb.deleteAttribute('uv');
       bulb.translate(x, 0.9, z);
       bulbs.push(bulb);
@@ -684,41 +686,39 @@ export class WorldObjectManager {
     this.addMergedMeshes(group, opaque, bulbs, false);
   }
 
-  private populateAudienceBenches(group: THREE.Group, ox: number, oz: number): void {
+  private populateAudienceBenches(group: THREE.Group): void {
     const opaque: THREE.BufferGeometry[] = [];
     const benches = [
-      { x: 11.4, z: -12.6, rot: -0.5 },
-      { x: 14.8, z: -10.4, rot: -0.78 },
+      { bx: -2.0, bz: -1.2, rot: -0.5 },
+      { bx: 2.0, bz: 1.2, rot: -0.78 },
     ];
     const coatColors = ['#e11d48', '#2563eb', '#16a34a', '#d97706'];
     let cIdx = 0;
 
     for (const b of benches) {
-      const bx = b.x - ox;
-      const bz = b.z - oz;
       const seat = paintGeo(new THREE.BoxGeometry(2.2, 0.12, 0.55), '#8b5a3c');
       seat.translate(0, 0.42, 0);
       seat.rotateY(b.rot);
-      seat.translate(bx, 0, bz);
+      seat.translate(b.bx, 0, b.bz);
       opaque.push(seat);
 
       const back = paintGeo(new THREE.BoxGeometry(2.2, 0.45, 0.1), '#73482f');
       back.translate(0, 0.72, -0.24);
       back.rotateY(b.rot);
-      back.translate(bx, 0, bz);
+      back.translate(b.bx, 0, b.bz);
       opaque.push(back);
 
       for (const offset of [-0.6, 0.55]) {
         const torso = paintGeo(new THREE.CylinderGeometry(0.16, 0.2, 0.52, 6), coatColors[cIdx++ % coatColors.length]!);
         torso.translate(offset, 0.74, 0.04);
         torso.rotateY(b.rot);
-        torso.translate(bx, 0, bz);
+        torso.translate(b.bx, 0, b.bz);
         opaque.push(torso);
 
         const head = paintGeo(new THREE.IcosahedronGeometry(0.14, 0), '#f3c6a0');
         head.translate(offset, 1.12, 0.04);
         head.rotateY(b.rot);
-        head.translate(bx, 0, bz);
+        head.translate(b.bx, 0, b.bz);
         opaque.push(head);
       }
     }
@@ -748,9 +748,9 @@ export class WorldObjectManager {
     group.add(holder);
   }
 
-  private populateCocoaKiosk(group: THREE.Group, ox: number, oz: number): void {
+  private populateCocoaKiosk(group: THREE.Group): void {
     const holder = new THREE.Group();
-    holder.position.set(-9.5 - ox, 0.15, -17.2 - oz);
+    holder.position.set(0, 0.15, 0);
     holder.rotation.y = 0.28;
 
     const opaque: THREE.BufferGeometry[] = [];
@@ -784,9 +784,9 @@ export class WorldObjectManager {
     group.add(holder);
   }
 
-  private populateSnowmanTribune(group: THREE.Group, ox: number, oz: number): void {
+  private populateSnowmanTribune(group: THREE.Group): void {
     const holder = new THREE.Group();
-    holder.position.set(-16.8 - ox, 0.1, -6.8 - oz);
+    holder.position.set(0, 0.1, 0);
     holder.rotation.y = 1.15;
 
     const opaque: THREE.BufferGeometry[] = [];
@@ -827,39 +827,79 @@ export class WorldObjectManager {
     group.add(holder);
   }
 
-  private populateGrandTree(group: THREE.Group, ox: number, oz: number): void {
+  private populateGrandTree(group: THREE.Group): void {
+    // Ёлка стоит в точке focus слота 14 (z = -22.8, сдвинута вглубь северного снега на ~1.5 м дальше пропорции, не закрывая обзор).
     const holder = new THREE.Group();
-    holder.position.set(0 - ox, 0.1, -16.4 - oz);
+    holder.position.set(0, 0.12, 0);
 
     const opaque: THREE.BufferGeometry[] = [];
     const warm: THREE.BufferGeometry[] = [];
+    const baubles: THREE.BufferGeometry[] = [];
 
-    this.makePineParts(0, 0, 1.95, opaque);
+    this.makePineParts(0, 0, 2.05, opaque);
 
-    // Золотая звезда на макушке и спираль огоньков-украшений.
-    const star = new THREE.OctahedronGeometry(0.45, 0).toNonIndexed();
+    // Яркая звезда на макушке + двойная спираль тёплых emissive-гирлянд.
+    const star = new THREE.OctahedronGeometry(0.55, 0).toNonIndexed();
     if (star.getAttribute('uv')) star.deleteAttribute('uv');
-    star.translate(0, 7.65, 0);
+    star.translate(0, 8.05, 0);
     warm.push(star);
 
-    const lightsCount = 26;
-    for (let i = 0; i < lightsCount; i++) {
-      const t = i / lightsCount;
-      const y = 1.6 + t * 5.2;
-      const r = (1 - t * 0.78) * 2.45;
-      const ang = i * 1.15;
-      const orb = new THREE.OctahedronGeometry(0.14, 0).toNonIndexed();
-      if (orb.getAttribute('uv')) orb.deleteAttribute('uv');
-      orb.translate(Math.cos(ang) * r, y, Math.sin(ang) * r);
-      warm.push(orb);
+    const garlandBulbs = 44;
+    for (let i = 0; i < garlandBulbs; i++) {
+      const t = i / garlandBulbs;
+      const y = 1.35 + t * 6.0;
+      const r = (1 - t * 0.8) * 2.75;
+      const ang = i * 0.72;
+      const bulb = new THREE.OctahedronGeometry(0.14, 0).toNonIndexed();
+      if (bulb.getAttribute('uv')) bulb.deleteAttribute('uv');
+      bulb.translate(Math.cos(ang) * r, y, Math.sin(ang) * r);
+      warm.push(bulb);
+    }
+
+    // Светящиеся ёлочные шары (сшиты в 1 меш без потери бюджета draw calls).
+    const baublePalette = ['#4FFFB0', '#FF5D8F', '#5CE1E6', '#FFD166'];
+    const baubleCount = 24;
+    for (let i = 0; i < baubleCount; i++) {
+      const t = (i + 0.4) / baubleCount;
+      const y = 1.5 + t * 5.5;
+      const r = (1 - t * 0.78) * 2.68;
+      const ang = i * 1.38 + 0.55;
+      const hex = baublePalette[i % baublePalette.length]!;
+      const ball = paintGeo(new THREE.IcosahedronGeometry(0.18, 0), hex);
+      ball.translate(Math.cos(ang) * r, y, Math.sin(ang) * r);
+      baubles.push(ball);
     }
 
     this.addMergedMeshes(holder, opaque, warm, true);
 
-    const poolGeo = this.trackGeo(new THREE.PlaneGeometry(14, 14));
+    const mergedBaubles = mergeGeometries(baubles, false);
+    baubles.forEach((b) => b.dispose());
+    if (mergedBaubles) {
+      const baubleMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          vertexColors: true,
+          toneMapped: false,
+        }),
+      );
+      holder.add(new THREE.Mesh(this.trackGeo(mergedBaubles), baubleMat));
+    }
+
+    // Мягкий тёплый золотистый ореол у основания ёлки (выходит на северную кромку льда).
+    const haloTex = this.trackTex(makeRadialTexture('rgba(255,214,130,0.92)', 'rgba(255,168,76,0)'));
+    const haloMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: haloTex,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        opacity: 0.65,
+        toneMapped: false,
+      }),
+    );
+    const poolGeo = this.trackGeo(new THREE.PlaneGeometry(18, 18));
     poolGeo.rotateX(-Math.PI / 2);
-    const pool = new THREE.Mesh(poolGeo, this.lanternPoolMat);
-    pool.position.set(0, 0.03, 1.2);
+    const pool = new THREE.Mesh(poolGeo, haloMat);
+    pool.position.set(0, 0.035, 2.2);
     pool.renderOrder = 2;
     holder.add(pool);
 

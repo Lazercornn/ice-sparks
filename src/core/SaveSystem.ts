@@ -4,7 +4,7 @@ import { DEFAULT_RINKS, DEFAULT_SKATES, DEFAULT_UPGRADES } from '../data/schema'
 
 /**
  * Безопасная система сохранений в localStorage со схемой version: 1.
- * Выдерживает битый JSON, несовместимые поля, NaN/отрицательные значения и блокировку storage.
+ * Хранит прогресс, prestigeLevel и настройки звука; устойчива к битому JSON и NaN.
  */
 
 export const SAVE_STORAGE_KEY = 'ice-sparks.save.v1';
@@ -35,6 +35,7 @@ export function createDefaultSave(): SaveDataV1 {
     version: CURRENT_SAVE_VERSION,
     sparks: 0,
     bestCombo: 0,
+    prestigeLevel: 0,
     upgradeLevels: {
       speed: 0,
       jump: 0,
@@ -48,6 +49,8 @@ export function createDefaultSave(): SaveDataV1 {
     learnedJump: 0,
     learnedBrake: 0,
     learnedSpin: 0,
+    soundVolume: 0.8,
+    soundMuted: false,
   };
 }
 
@@ -59,6 +62,8 @@ export function sanitizeSaveData(raw: unknown): SaveDataV1 {
 
   const sparks = isFiniteNumber(raw.sparks) && raw.sparks >= 0 ? Math.floor(raw.sparks) : 0;
   const bestCombo = isFiniteNumber(raw.bestCombo) && raw.bestCombo >= 0 ? Math.floor(raw.bestCombo) : 0;
+  const prestigeLevel =
+    isFiniteNumber(raw.prestigeLevel) && raw.prestigeLevel >= 0 ? Math.min(999, Math.floor(raw.prestigeLevel)) : 0;
 
   const upgradeLevels: Record<UpgradeId, number> = { ...fallback.upgradeLevels };
   if (isRecord(raw.upgradeLevels)) {
@@ -102,11 +107,14 @@ export function sanitizeSaveData(raw: unknown): SaveDataV1 {
   }
 
   const sanitizeHint = (v: unknown): number => (isFiniteNumber(v) ? Math.round(clamp(v, 0, 2)) : 0);
+  const soundVolume = isFiniteNumber(raw.soundVolume) ? clamp(raw.soundVolume, 0, 1) : 0.8;
+  const soundMuted = typeof raw.soundMuted === 'boolean' ? raw.soundMuted : false;
 
   return {
     version: CURRENT_SAVE_VERSION,
     sparks,
     bestCombo,
+    prestigeLevel,
     upgradeLevels,
     ownedSkates,
     equippedSkateId,
@@ -115,6 +123,8 @@ export function sanitizeSaveData(raw: unknown): SaveDataV1 {
     learnedJump: sanitizeHint(raw.learnedJump),
     learnedBrake: sanitizeHint(raw.learnedBrake),
     learnedSpin: sanitizeHint(raw.learnedSpin),
+    soundVolume,
+    soundMuted,
   };
 }
 

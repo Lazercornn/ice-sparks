@@ -120,6 +120,11 @@ describe('ComboSystem: Stale Trick Decay, синергии (фонари, арк
     const banked = combo.bankClean()!;
     expect(banked.audienceBonus).toBeGreaterThan(0);
     expect(banked.sparks).toBe(banked.baseScore * 4 + banked.audienceBonus);
+
+    // Временный буст «Ледяной кометы» прибавляет +2× к активному множителю связки
+    combo.setCometMultiplierBonus(2);
+    const boosted = combo.registerTrick('spin_360', 'Вращение 360°', 48, 'clean');
+    expect(boosted.multiplier).toBe(3); // 1 трюк + 2× от кометы
   });
 
   it('Perfect даёт +25% к очкам, а Sloppy авто-банкит связку с ×0.7 без сгорания', () => {

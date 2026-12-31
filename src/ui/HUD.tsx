@@ -4,10 +4,12 @@ import { DEFAULT_RINKS } from '../data/schema';
 import {
   calcGlobalIncomeMultiplier,
   calcPassiveIncomePerSec,
+  calcPrestigeMultiplier,
   calcRinkProgress,
 } from '../economy/EconomyFormulas';
 import { findNextQuickBuy } from '../economy/ProgressionService';
 import { useGameStore } from '../economy/useGameStore';
+import { clamp } from '../shared/math';
 import type { SaveDataV1 } from '../shared/types';
 
 function Keycap({ children }: { children: string }) {
@@ -18,17 +20,26 @@ function Keycap({ children }: { children: string }) {
   );
 }
 
-/** Основной HUD: баланс Искр, прогресс участка, кнопки Магазина и Быстрой покупки [B/E], подсказки. */
+/**
+ * Основной HUD: баланс Искр, статус Престижа «Звёздный лёд», краевой индикатор «Ледяной кометы»
+ * (через DOM-refs без 60 FPS ре-рендеров), кнопки Магазина, Быстрой покупки [B/E] и Паузы [Esc].
+ */
 export function HUD() {
+  const gameStarted = useGameStore((s) => s.gameStarted);
   const sparks = useGameStore((s) => s.sparks);
   const bestCombo = useGameStore((s) => s.bestCombo);
+  const prestigeLevel = useGameStore((s) => s.prestigeLevel);
   const upgradeLevels = useGameStore((s) => s.upgradeLevels);
   const ownedSkates = useGameStore((s) => s.ownedSkates);
   const equippedSkateId = useGameStore((s) => s.equippedSkateId);
   const unlockedSlots = useGameStore((s) => s.unlockedSlots);
   const collectedOrbs = useGameStore((s) => s.collectedOrbs);
+  const soundVolume = useGameStore((s) => s.soundVolume);
+  const soundMuted = useGameStore((s) => s.soundMuted);
+
   const shopOpen = useGameStore((s) => s.shopOpen);
   const toggleShop = useGameStore((s) => s.toggleShop);
+  const togglePaused = useGameStore((s) => s.togglePaused);
   const quickBuyNext = useGameStore((s) => s.quickBuyNext);
 
   const audioUnlocked = useGameStore((s) => s.audioUnlocked);
@@ -37,6 +48,11 @@ export function HUD() {
   const learnedSpin = useGameStore((s) => s.learnedSpin);
 
   const airborneRef = useRef(false);
+  const cometPillRef = useRef<HTMLDivElement>(null);
+  const cometArrowRef = useRef<HTMLSpanElement>(null);
+  const cometTextRef = useRef<HTMLSpanElement>(null);
+  const cometBoostRef = useRef<HTMLDivElement>(null);
+  const cometBoostTextRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const offs = [
@@ -57,6 +73,56 @@ export function HUD() {
       gameBus.on('orb:collected', ({ orbId, sparks: orbSparks }) => {
         useGameStore.getState().collectOrb(orbId, orbSparks);
       }),
+      gameBus.on('comet:claimed', ({ sparks: cometSparks }) => {
+        useGameStore.getState().addSparks(cometSparks);
+      }),
+      gameBus.on('comet:hud', (ch) => {
+        const pill = cometPillRef.current;
+        if (pill) {
+          if (ch.active) {
+            pill.style.opacity = '1';
+            if (ch.offscreen) {
+              const cx = clamp(ch.ndcX, -1, 1);
+              const cy = clamp(ch.ndcY, -1, 1);
+              const leftPct = 50 + cx * 40;
+              const topPct = 50 - cy * 36;
+              const angleDeg = (Math.atan2(-ch.ndcY, ch.ndcX) * 180) / Math.PI;
+              pill.style.left = `${leftPct.toFixed(1)}%`;
+              pill.style.top = `${topPct.toFixed(1)}%`;
+              if (cometArrowRef.current) {
+                cometArrowRef.current.style.display = 'inline-block';
+                cometArrowRef.current.style.transform = `rotate(${angleDeg.toFixed(1)}deg)`;
+              }
+              if (cometTextRef.current) {
+                cometTextRef.current.textContent = `☄ Комета · ${Math.ceil(ch.timeLeft)}с`;
+              }
+            } else {
+              pill.style.left = '50%';
+              pill.style.top = '88%';
+              if (cometArrowRef.current) {
+                cometArrowRef.current.style.display = 'none';
+              }
+              if (cometTextRef.current) {
+                cometTextRef.current.textContent = `☄ Зона кометы (${Math.ceil(ch.timeLeft)}с) — прыгни внутри круга!`;
+              }
+            }
+          } else {
+            pill.style.opacity = '0';
+          }
+        }
+
+        const boostEl = cometBoostRef.current;
+        if (boostEl) {
+          if (ch.boostRemainingSec > 0.05) {
+            boostEl.style.opacity = '1';
+            if (cometBoostTextRef.current) {
+              cometBoostTextRef.current.textContent = `☄ Буст кометы +2× · ${ch.boostRemainingSec.toFixed(1)}с`;
+            }
+          } else {
+            boostEl.style.opacity = '0';
+          }
+        }
+      }),
     ];
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -64,17 +130,33 @@ export function HUD() {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
+      const s = useGameStore.getState();
+      if (!s.gameStarted) return;
+
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        if (s.prestigeModalOpen) {
+          s.setPrestigeModalOpen(false);
+        } else if (s.shopOpen) {
+          s.setShopOpen(false);
+        } else {
+          s.togglePaused();
+        }
+        return;
+      }
+
+      if (s.paused || s.prestigeModalOpen) return;
+
       if (e.code === 'KeyB') {
         e.preventDefault();
-        useGameStore.getState().quickBuyNext();
+        s.quickBuyNext();
       } else if (e.code === 'KeyE') {
-        // В воздухе Q/E вращает фигуриста; на льду или при открытом магазине E делает Быструю покупку!
-        if (!airborneRef.current || useGameStore.getState().shopOpen) {
-          useGameStore.getState().quickBuyNext();
+        if (!airborneRef.current || s.shopOpen) {
+          s.quickBuyNext();
         }
       } else if (e.code === 'Tab') {
         e.preventDefault();
-        useGameStore.getState().toggleShop();
+        s.toggleShop();
       }
     };
 
@@ -85,15 +167,18 @@ export function HUD() {
     };
   }, []);
 
+  if (!gameStarted) return null;
+
   const rink = DEFAULT_RINKS.rinks[0]!;
   const progressPct = Math.round(calcRinkProgress(unlockedSlots, rink) * 100);
-  const incomeMult = calcGlobalIncomeMultiplier(equippedSkateId, unlockedSlots, rink);
-  const passive = calcPassiveIncomePerSec(equippedSkateId, unlockedSlots, rink);
+  const incomeMult = calcGlobalIncomeMultiplier(equippedSkateId, unlockedSlots, rink, prestigeLevel);
+  const passive = calcPassiveIncomePerSec(equippedSkateId, unlockedSlots, rink, prestigeLevel);
 
   const snap: SaveDataV1 = {
     version: 1,
     sparks,
     bestCombo,
+    prestigeLevel,
     upgradeLevels,
     ownedSkates,
     equippedSkateId,
@@ -102,6 +187,8 @@ export function HUD() {
     learnedJump,
     learnedBrake,
     learnedSpin,
+    soundVolume,
+    soundMuted,
   };
   const quickBuy = findNextQuickBuy(snap);
 
@@ -111,22 +198,27 @@ export function HUD() {
   } else if (unlockedSlots.length > 0 && unlockedSlots.length < 2) {
     microGoal = 'Накопи 180 Искр на Деревянный трамплин для прыжков 360°';
   } else if (unlockedSlots.length >= 2 && progressPct < 100) {
-    microGoal = `Укрась «${rink.name}» до 100%, чтобы зажечь северное сияние`;
+    microGoal = `Укрась «${rink.name}» до 100%, чтобы запустить салют и северное сияние`;
   } else if (progressPct === 100) {
-    microGoal = 'Фестиваль сияет на 100%! Ставь рекорды комбо под северным сиянием!';
+    microGoal = 'Фестиваль сияет на 100%! Открой Магазин для перехода на «Звёздный лёд» (+100%)!';
   }
 
   return (
     <div className="pointer-events-none absolute inset-0 select-none">
-      {/* Левый верхний блок: название, баланс Искр, прогресс участка и микро-цель */}
+      {/* Левый верхний блок: название, баланс Искр, статус Престижа и микро-цель */}
       <div className="absolute left-5 top-4 flex max-w-xs flex-col gap-2">
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-lg font-extrabold tracking-wide text-white drop-shadow-[0_2px_6px_rgba(20,30,60,0.6)]">
             Ледяные Искры
           </span>
           <span className="rounded-full border border-white/25 bg-slate-950/45 px-2.5 py-0.5 text-xs font-bold text-amber-200 backdrop-blur-sm">
             {rink.name} · {progressPct}%
           </span>
+          {prestigeLevel > 0 && (
+            <span className="rounded-full border border-emerald-300/50 bg-emerald-500/20 px-2.5 py-0.5 text-xs font-extrabold text-emerald-200 backdrop-blur-sm">
+              ★ Звёздный лёд ×{calcPrestigeMultiplier(prestigeLevel)}
+            </span>
+          )}
         </div>
 
         <div className="inline-flex items-center gap-3 rounded-2xl border border-white/20 bg-slate-950/50 px-4 py-2 text-white shadow-lg backdrop-blur-md">
@@ -148,23 +240,58 @@ export function HUD() {
         <div className="rounded-xl border border-white/15 bg-slate-950/40 px-3 py-1.5 text-xs text-slate-100 backdrop-blur-sm">
           {microGoal}
         </div>
+
+        {/* Индикатор активного буста кометы +2× */}
+        <div
+          ref={cometBoostRef}
+          style={{ opacity: 0 }}
+          className="inline-flex w-fit items-center gap-1.5 rounded-full border border-cyan-300/70 bg-cyan-500/25 px-3 py-1 text-xs font-extrabold text-cyan-100 shadow-lg backdrop-blur-md transition-opacity duration-150"
+        >
+          <span ref={cometBoostTextRef}>☄ Буст кометы +2×</span>
+        </div>
       </div>
 
-      {/* Правый верхний блок (когда магазин закрыт): кнопка Магазина и Быстрой покупки [B] */}
+      {/* Краевой/экранный индикатор «Ледяной кометы» (обновляется через ref без ре-рендеров) */}
+      <div
+        ref={cometPillRef}
+        style={{ opacity: 0, left: '50%', top: '88%' }}
+        className="absolute z-20 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-full border border-cyan-300/80 bg-slate-950/75 px-3.5 py-1.5 text-xs font-extrabold text-cyan-100 shadow-[0_0_20px_rgba(34,211,238,0.45)] backdrop-blur-md transition-opacity duration-150"
+      >
+        <span ref={cometTextRef}>☄ Комета</span>
+        <span ref={cometArrowRef} className="text-sm leading-none text-amber-300">
+          ➤
+        </span>
+      </div>
+
+      {/* Правый верхний блок (когда магазин закрыт): Магазин [Tab], Пауза [Esc], Быстрая покупка [B] */}
       {!shopOpen && (
         <div className="pointer-events-auto absolute right-5 top-4 flex flex-col items-end gap-2">
-          <button
-            type="button"
-            onClick={() => toggleShop()}
-            className={`flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-sm font-extrabold text-white shadow-xl backdrop-blur-md transition ${
-              quickBuy?.affordable
-                ? 'animate-pulse border-amber-300/80 bg-amber-500/35 hover:bg-amber-500/45'
-                : 'border-white/25 bg-slate-950/55 hover:bg-slate-950/70'
-            }`}
-          >
-            <span>Магазин</span>
-            <Keycap>Tab</Keycap>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => togglePaused()}
+              aria-label="Пауза"
+              className="flex items-center gap-1.5 rounded-2xl border border-white/25 bg-slate-950/55 px-3 py-2.5 text-xs font-bold text-slate-100 shadow-xl backdrop-blur-md transition hover:bg-slate-950/75"
+            >
+              <span>Пауза</span>
+              <Keycap>Esc</Keycap>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleShop()}
+              className={`flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-sm font-extrabold text-white shadow-xl backdrop-blur-md transition ${
+                progressPct === 100
+                  ? 'animate-pulse border-emerald-300/85 bg-emerald-500/35 hover:bg-emerald-500/45'
+                  : quickBuy?.affordable
+                    ? 'animate-pulse border-amber-300/80 bg-amber-500/35 hover:bg-amber-500/45'
+                    : 'border-white/25 bg-slate-950/55 hover:bg-slate-950/70'
+              }`}
+            >
+              <span>Магазин</span>
+              <Keycap>Tab</Keycap>
+            </button>
+          </div>
 
           {quickBuy && (
             <button
@@ -224,8 +351,8 @@ export function HUD() {
           <span>покупка</span>
         </span>
         <span className="flex items-center gap-1 text-white/65">
-          <Keycap>M</Keycap>
-          <span>звук</span>
+          <Keycap>Esc</Keycap>
+          <span>пауза</span>
         </span>
       </div>
     </div>

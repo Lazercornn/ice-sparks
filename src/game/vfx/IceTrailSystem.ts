@@ -166,6 +166,7 @@ export class IceTrailSystem {
     this.material = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
+      toneMapped: false,
       side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -174,7 +175,7 @@ export class IceTrailSystem {
         uTime: { value: 0 },
         uLifetime: { value: LIFETIME },
         uColor: { value: new THREE.Color('#E8F4FA') },
-        uOpacity: { value: 0.72 },
+        uOpacity: { value: 0.92 },
       },
       vertexShader: /* glsl */ `
         attribute float aBirth;
@@ -187,7 +188,7 @@ export class IceTrailSystem {
         varying float vSide;
         void main() {
           float age = clamp((uTime - aBirth) / uLifetime, 0.0, 1.0);
-          vAlpha = (1.0 - age) * (1.0 - age);
+          vAlpha = pow(1.0 - age, 1.55);
           vBreak = aBreak;
           vSide = aSide;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -201,11 +202,12 @@ export class IceTrailSystem {
         varying float vSide;
         void main() {
           if (vBreak > 0.001) discard;
-          float edge = 1.0 - smoothstep(0.35, 1.0, abs(vSide));
-          float a = clamp(vAlpha * edge * uOpacity, 0.0, 1.0);
+          float core = 1.0 - smoothstep(0.0, 0.65, abs(vSide));
+          float edge = 1.0 - smoothstep(0.28, 1.0, abs(vSide));
+          float a = clamp(vAlpha * edge * uOpacity, 0.0, 0.96);
           if (a < 0.003) discard;
-          gl_FragColor = vec4(uColor, a);
-          #include <colorspace_fragment>
+          vec3 vivid = mix(uColor * 1.18, vec3(1.0), core * 0.28);
+          gl_FragColor = vec4(vivid, a);
         }
       `,
     });
@@ -250,7 +252,7 @@ export class IceTrailSystem {
     const rx = Math.cos(heading);
     const rz = -Math.sin(heading);
     const half = 0.12;
-    const width = braking ? 0.14 : 0.03;
+    const width = braking ? 0.16 : 0.044;
     this.left.update(x + rx * half, z + rz * half, dirX, dirZ, width, time);
     this.right.update(x - rx * half, z - rz * half, dirX, dirZ, width, time);
   }

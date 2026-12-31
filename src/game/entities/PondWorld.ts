@@ -16,6 +16,7 @@ export interface SkyUniforms {
   uMid: { value: THREE.Color };
   uHorizon: { value: THREE.Color };
   uAuroraColor: { value: THREE.Color };
+  uAuroraColorB: { value: THREE.Color };
   uAuroraStrength: { value: number };
   uTime: { value: number };
 }
@@ -270,10 +271,11 @@ export class PondWorld {
       uMid: { value: new THREE.Color('#C3D1DF') },
       uHorizon: { value: new THREE.Color('#D1DEE8') },
       uAuroraColor: { value: new THREE.Color('#4FFFB0') },
+      uAuroraColorB: { value: new THREE.Color('#5CE1E6') },
       uAuroraStrength: { value: 0 },
       uTime: { value: 0 },
     };
-    const geo = this.track(new THREE.SphereGeometry(180, 28, 14));
+    const geo = this.track(new THREE.SphereGeometry(220, 28, 14));
     const mat = this.trackMat(
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
@@ -292,6 +294,7 @@ export class PondWorld {
           uniform vec3 uMid;
           uniform vec3 uHorizon;
           uniform vec3 uAuroraColor;
+          uniform vec3 uAuroraColorB;
           uniform float uAuroraStrength;
           uniform float uTime;
           varying vec3 vDir;
@@ -300,14 +303,14 @@ export class PondWorld {
             vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
             col = mix(col, uTop, smoothstep(0.28, 0.88, h));
 
-            // Ленты северного сияния над северным горизонтом (z < 0) на 75%–100%.
             if (uAuroraStrength > 0.01 && vDir.z < 0.1) {
               float northMask = smoothstep(0.1, -0.55, vDir.z);
-              float bandY = smoothstep(0.06, 0.26, h) * (1.0 - smoothstep(0.32, 0.62, h));
+              float bandY = smoothstep(0.05, 0.25, h) * (1.0 - smoothstep(0.32, 0.65, h));
               float wave = sin(vDir.x * 7.5 + uTime * 0.65) * 0.5 + 0.5;
-              float wave2 = sin(vDir.x * 13.0 - uTime * 0.42 + vDir.y * 6.0) * 0.5 + 0.5;
-              float curtain = pow(wave * 0.65 + wave2 * 0.35, 1.6);
-              col += uAuroraColor * (northMask * bandY * curtain * uAuroraStrength * 0.65);
+              float wave2 = sin(vDir.x * 13.0 - uTime * 0.45 + vDir.y * 6.0) * 0.5 + 0.5;
+              float curtain = pow(wave * 0.65 + wave2 * 0.35, 1.5);
+              vec3 aurCol = mix(uAuroraColor, uAuroraColorB, sin(vDir.x * 4.5 + uTime * 0.4) * 0.5 + 0.5);
+              col += aurCol * (northMask * bandY * curtain * uAuroraStrength * 0.72);
             }
 
             gl_FragColor = vec4(col, 1.0);
@@ -321,14 +324,26 @@ export class PondWorld {
     sky.frustumCulled = false;
     this.group.add(sky);
 
-    // Низкая лента северного сияния (#4FFFB0) вдоль северной кромки пруда, хорошо читаемая в ракурсе камеры 40° на 100%.
-    const curtainGeo = this.track(new THREE.CylinderGeometry(28, 30, 9.5, 40, 1, true, Math.PI * 0.65, Math.PI * 0.7));
-    curtainGeo.translate(0, 5.0, 2);
+    // Переливающаяся лента северного сияния (#4FFFB0 ↔ #5CE1E6) за северной опушкой на 100%.
+    const curtainGeo = this.track(
+      new THREE.CylinderGeometry(
+        this.radiusX * 1.25,
+        this.radiusX * 1.32,
+        11.5,
+        44,
+        1,
+        true,
+        Math.PI * 0.64,
+        Math.PI * 0.72,
+      ),
+    );
+    curtainGeo.translate(0, 5.8, 3);
     const curtainMat = this.trackMat(
       new THREE.ShaderMaterial({
         side: THREE.DoubleSide,
         transparent: true,
         depthWrite: false,
+        toneMapped: false,
         blending: THREE.AdditiveBlending,
         fog: false,
         uniforms,
@@ -341,19 +356,20 @@ export class PondWorld {
         `,
         fragmentShader: /* glsl */ `
           uniform vec3 uAuroraColor;
+          uniform vec3 uAuroraColorB;
           uniform float uAuroraStrength;
           uniform float uTime;
           varying vec2 vUv;
           void main() {
             float edgeX = sin(vUv.x * 3.14159265);
-            float fadeY = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.45, 1.0, vUv.y));
+            float fadeY = smoothstep(0.0, 0.24, vUv.y) * (1.0 - smoothstep(0.45, 1.0, vUv.y));
             float w1 = sin(vUv.x * 22.0 + uTime * 0.9) * 0.5 + 0.5;
             float w2 = sin(vUv.x * 37.0 - uTime * 0.6 + vUv.y * 5.0) * 0.5 + 0.5;
-            float rays = pow(w1 * 0.6 + w2 * 0.4, 1.8);
-            float a = edgeX * fadeY * (0.28 + 0.72 * rays) * uAuroraStrength * 0.52;
+            float rays = pow(w1 * 0.6 + w2 * 0.4, 1.75);
+            vec3 aurCol = mix(uAuroraColor, uAuroraColorB, sin(vUv.x * 9.0 - uTime * 0.55 + vUv.y * 2.5) * 0.5 + 0.5);
+            float a = edgeX * fadeY * (0.3 + 0.7 * rays) * uAuroraStrength * 0.56;
             if (a < 0.004) discard;
-            gl_FragColor = vec4(uAuroraColor, a);
-            #include <colorspace_fragment>
+            gl_FragColor = vec4(aurCol, a);
           }
         `,
       }),
@@ -367,7 +383,7 @@ export class PondWorld {
   }
 
   private buildGround(rnd: () => number): void {
-    const geo = this.track(new THREE.PlaneGeometry(170, 170, 56, 56));
+    const geo = this.track(new THREE.PlaneGeometry(220, 220, 60, 60));
     geo.rotateX(-Math.PI / 2);
     const pos = geo.getAttribute('position');
     const a = this.radiusX;
@@ -456,7 +472,7 @@ export class PondWorld {
     const up = new THREE.Vector3(0, 1, 0);
     for (let i = 0; i < count; i++) {
       const ang = Math.PI * 1.05 + (i / (count - 1)) * Math.PI * 0.9;
-      const d = 95 + rnd() * 25;
+      const d = 120 + rnd() * 30;
       p.set(Math.cos(ang) * d, -2, Math.sin(ang) * d);
       q.setFromAxisAngle(up, rnd() * Math.PI);
       const w = 18 + rnd() * 16;

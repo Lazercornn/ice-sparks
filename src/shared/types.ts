@@ -13,23 +13,12 @@ export interface Vec3 {
   z: number;
 }
 
-/**
- * Абстрактная команда управления, которую InputManager отдаёт в физику.
- * Никаких кодов клавиш: клавиатура, геймпад и тач приводятся к одному формату.
- *
- * moveX: -1 (влево по экрану) .. +1 (вправо)
- * moveY: -1 (вниз по экрану / к камере) .. +1 (вверх по экрану / от камеры)
- * spin:  -1 (вращение влево: A / ← / Q) .. +1 (вращение вправо: D / → / E), не ослабляется зажатым W!
- */
 export interface MoveCommand {
   moveX: number;
   moveY: number;
   spin: number;
-  /** Есть ли ещё не использованное (буферизованное) нажатие прыжка. */
   jump: boolean;
-  /** Удерживается ли кнопка прыжка (для прыжка переменной высоты). */
   jumpHeld: boolean;
-  /** Удерживается ли кнопка торможения (Hockey Stop). */
   brake: boolean;
 }
 
@@ -123,7 +112,7 @@ export interface TricksConfig {
 }
 
 // ---------------------------------------------------------------------------
-// Data-Driven Экономика: Статы, Коньки и Слоты участка
+// Data-Driven Экономика: Статы, Коньки, Слоты участка и Престиж
 // ---------------------------------------------------------------------------
 
 export type UpgradeId = 'speed' | 'jump' | 'spin' | 'comboTimer';
@@ -135,9 +124,7 @@ export interface UpgradeSpec {
   baseCost: number;
   growth: number;
   maxLevel: number;
-  /** Итоговая прибавка на maxLevel (например 0.65 = +65%, или 2.0 с для таймера). */
   maxBonus: number;
-  /** Базовое значение для отображения (например 2.5 с для таймера, 1.0 для множителей). */
   baseValue: number;
   unit: 'percent' | 'seconds';
 }
@@ -166,7 +153,6 @@ export interface RampSpec {
   id: string;
   x: number;
   z: number;
-  /** Направление заезда/вылета: forward = (sin angle, cos angle). */
   angle: number;
   length: number;
   width: number;
@@ -189,7 +175,6 @@ export interface ArchSpec {
   id: string;
   x: number;
   z: number;
-  /** Ориентация плоскости створа арки (нормаль проезда = (sin angle, cos angle)). */
   angle: number;
   halfWidth: number;
   height: number;
@@ -216,15 +201,10 @@ export interface RinkSlotSpec {
   synergyTag: string;
   cost: number;
   kind: RinkSlotKind;
-  /** Точка фокуса для pop-in частиц и Build Showcase камеры. */
   focus: Vec3;
-  /** Глобальная прибавка к множителю трюков (например 0.10 = +10%). */
   globalTrickBonus: number;
-  /** Фоновый уютный доход Искр/с (символический, ≤ 15% от активной игры). */
   passivePerSec: number;
-  /** Бонус зрителей к закрытию комбо ×4+ (например 0.18 = +18%). */
   audienceComboBonus?: number;
-  /** Множитель очков внутри круга света фонаря (например 1.3 = +30%). */
   lanternZoneMult?: number;
   lanterns?: readonly LanternSpot[];
   ramp?: RampSpec;
@@ -252,11 +232,12 @@ export interface RinksConfig {
   rinks: readonly RinkSpec[];
 }
 
-/** Схема сохранения в localStorage (SaveSystem). */
+/** Схема сохранения в localStorage (SaveSystem v1 с поддержкой prestigeLevel и настроек звука). */
 export interface SaveDataV1 {
   version: 1;
   sparks: number;
   bestCombo: number;
+  prestigeLevel: number;
   upgradeLevels: Record<UpgradeId, number>;
   ownedSkates: string[];
   equippedSkateId: string;
@@ -265,10 +246,12 @@ export interface SaveDataV1 {
   learnedJump: number;
   learnedBrake: number;
   learnedSpin: number;
+  soundVolume: number;
+  soundMuted: boolean;
 }
 
 // ---------------------------------------------------------------------------
-// События комбо и шины Game ↔ UI
+// События комбо, комет, оболочки и шины Game ↔ UI
 // ---------------------------------------------------------------------------
 
 export interface ComboTrickEntry {
@@ -293,10 +276,10 @@ export interface ComboTickPayload {
   active: boolean;
   baseScore: number;
   multiplier: number;
-  /** 0..1 — оставшаяся доля таймера комбо. */
   timerNorm: number;
   onHold: boolean;
   inLightZone: boolean;
+  cometBoostSec: number;
   incomeMultiplier: number;
 }
 
@@ -316,7 +299,17 @@ export interface ComboGradePayload {
   sublabel: string;
 }
 
-/** Быстрые события кадра/физики/трюков/прогрессии (Game ↔ UI / Audio). */
+export interface CometHudState {
+  active: boolean;
+  timeLeft: number;
+  /** Нормализованные экранные координаты [-1..+1] для краевого индикатора. */
+  ndcX: number;
+  ndcY: number;
+  offscreen: boolean;
+  boostRemainingSec: number;
+}
+
+/** Быстрые события кадра/физики/трюков/комет/прогрессии (Game → UI / Audio). */
 export interface GameEvents {
   'skater:jump': { speed: number };
   'skater:land': { impact: number; quality: LandingQuality };
@@ -327,6 +320,8 @@ export interface GameEvents {
   'skater:wall': { impact: number };
   'orb:collected': { orbId: string; sparks: number };
   'arch:passed': { archId: string; multiplier: number };
+  'comet:hud': CometHudState;
+  'comet:claimed': { sparks: number; boostSec: number };
   'combo:trick': ComboTrickPayload;
   'combo:tick': ComboTickPayload;
   'combo:grade': ComboGradePayload;
@@ -334,11 +329,16 @@ export interface GameEvents {
   'progression:slotPurchased': { slotId: string; animate: boolean };
   'progression:skateChanged': { skateId: string };
   'progression:statsChanged': Record<string, never>;
+  'progression:prestige': { prestigeLevel: number };
   'progression:reset': Record<string, never>;
+  'shell:startGame': Record<string, never>;
+  'shell:setPaused': { paused: boolean };
+  'audio:setSettings': { volume: number; muted: boolean };
   'audio:unlocked': { ok: boolean };
   'debug:stats': DebugStats;
   'debug:resetSkater': Record<string, never>;
   'debug:toggleHitboxes': Record<string, never>;
+  'debug:spawnComet': Record<string, never>;
 }
 
 export interface DebugStats {
@@ -356,6 +356,7 @@ export interface DebugStats {
   carve: number;
   comboMult: number;
   rinkProgress: number;
+  prestigeLevel: number;
   hitboxes: boolean;
   audio: string;
 }

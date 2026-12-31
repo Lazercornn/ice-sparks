@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { gameBus } from '../core/gameBus';
+import { useGameStore } from '../economy/useGameStore';
 import type { ComboBankedPayload, ComboGradePayload, ComboTrickEntry } from '../shared/types';
 
 /**
  * Компактный дисплей комбо:
- * - Полоска таймера, очки и индикатор круга света фонаря обновляются через DOM-refs (0 ре-рендеров на 60 FPS).
+ * - Полоска таймера, очки, буст кометы +2× и круг света фонаря обновляются через DOM-refs (0 ре-рендеров на 60 FPS).
  * - Лента показывает не более 4 последних трюков строго в одну компактную строку, не закрывая центр катка.
  */
 export function ComboHUD() {
+  const gameStarted = useGameStore((s) => s.gameStarted);
+
   const panelRef = useRef<HTMLDivElement>(null);
   const scoreRef = useRef<HTMLSpanElement>(null);
   const multRef = useRef<HTMLSpanElement>(null);
@@ -23,6 +26,12 @@ export function ComboHUD() {
     let bankTimer: ReturnType<typeof setTimeout> | null = null;
     let bankSeq = 0;
 
+    const clearTransient = () => {
+      setTricks([]);
+      setGrade(null);
+      setBanked(null);
+    };
+
     const offs = [
       gameBus.on('combo:tick', (t) => {
         const panel = panelRef.current;
@@ -34,16 +43,25 @@ export function ComboHUD() {
         if (multRef.current) multRef.current.textContent = `×${t.multiplier}`;
         if (barRef.current) {
           barRef.current.style.transform = `scaleX(${t.timerNorm.toFixed(4)})`;
-          barRef.current.style.backgroundColor = t.inLightZone
-            ? '#fde047'
-            : t.onHold
-              ? '#38bdf8'
-              : t.timerNorm < 0.3
-                ? '#fb7185'
-                : '#fbbf24';
+          barRef.current.style.backgroundColor =
+            t.cometBoostSec > 0
+              ? '#22d3ee'
+              : t.inLightZone
+                ? '#fde047'
+                : t.onHold
+                  ? '#38bdf8'
+                  : t.timerNorm < 0.3
+                    ? '#fb7185'
+                    : '#fbbf24';
         }
         if (statusRef.current) {
-          if (t.inLightZone) {
+          if (t.cometBoostSec > 0 && t.inLightZone) {
+            statusRef.current.textContent = '☄ Комета +2× · ☀ Свет +30%';
+            statusRef.current.style.opacity = '1';
+          } else if (t.cometBoostSec > 0) {
+            statusRef.current.textContent = '☄ Комета +2×';
+            statusRef.current.style.opacity = '1';
+          } else if (t.inLightZone) {
             statusRef.current.textContent = '☀ Круг света +30%';
             statusRef.current.style.opacity = '1';
           } else if (t.onHold) {
@@ -72,16 +90,9 @@ export function ComboHUD() {
         bankTimer = setTimeout(() => setBanked(null), 1350);
       }),
 
-      gameBus.on('debug:resetSkater', () => {
-        setTricks([]);
-        setGrade(null);
-        setBanked(null);
-      }),
-      gameBus.on('progression:reset', () => {
-        setTricks([]);
-        setGrade(null);
-        setBanked(null);
-      }),
+      gameBus.on('debug:resetSkater', clearTransient),
+      gameBus.on('progression:prestige', clearTransient),
+      gameBus.on('progression:reset', clearTransient),
     ];
 
     return () => {
@@ -90,6 +101,8 @@ export function ComboHUD() {
       if (bankTimer) clearTimeout(bankTimer);
     };
   }, []);
+
+  if (!gameStarted) return null;
 
   const gradeColor =
     grade?.quality === 'perfect'

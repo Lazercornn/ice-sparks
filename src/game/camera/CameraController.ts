@@ -28,6 +28,7 @@ export class CameraController {
   private showcaseTimer = 0;
   private showcaseX = 0;
   private showcaseZ = 0;
+  private orbitAngle = 0;
 
   private readonly target = new THREE.Vector3();
 
@@ -62,6 +63,27 @@ export class CameraController {
   /** Мгновенно возвращает камеру игроку при нажатии клавиши движения. */
   cancelShowcase(): void {
     this.showcaseTimer = 0;
+  }
+
+  /** Плавный панорамный орбитальный облёт пруда для Стартового экрана. */
+  updateOrbit(dt: number, centerX = 0, centerZ = 0): void {
+    const d = Math.min(dt, 0.05);
+    this.time += d;
+    this.orbitAngle += d * 0.22;
+    const radX = 20.5;
+    const radZ = 17.5;
+    const cam = this.camera;
+    cam.position.set(
+      centerX + Math.sin(this.orbitAngle) * radX,
+      11.5 + Math.sin(this.time * 0.45) * 1.1,
+      centerZ + Math.cos(this.orbitAngle) * radZ + 3.5,
+    );
+    this.target.set(centerX, 0.8, centerZ - 1.5);
+    cam.lookAt(this.target);
+    if (Math.abs(cam.fov - 48) > 0.05) {
+      cam.fov = 48;
+      cam.updateProjectionMatrix();
+    }
   }
 
   update(

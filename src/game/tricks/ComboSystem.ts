@@ -37,6 +37,7 @@ export class ComboSystem {
   private timeoutSec: number;
   private incomeMultiplier = 1.0;
   private audienceBonusRatio = 0;
+  private cometBonusMult = 0;
   private stepCount = 0;
   private seq = 0;
   private grindCarry = 0;
@@ -48,11 +49,19 @@ export class ComboSystem {
     this.timeoutSec = config.combo.timeoutSec;
   }
 
-  /** Применяет прокачанный запас таймера комбо, множитель дохода (коньки × декор) и бонус зрителей. */
+  /** Применяет прокачанный запас таймера комбо, множитель дохода (коньки × декор × престиж) и бонус зрителей. */
   setEconomyModifiers(timeoutSec: number, incomeMultiplier: number, audienceBonusRatio: number): void {
     this.timeoutSec = clamp(timeoutSec, 1.0, 12.0);
     this.incomeMultiplier = Math.max(0.1, incomeMultiplier);
     this.audienceBonusRatio = clamp(audienceBonusRatio, 0, 2.0);
+  }
+
+  /** Включает или выключает временный буст +2× к множителю от «Ледяной кометы». */
+  setCometMultiplierBonus(bonusSteps: number): void {
+    this.cometBonusMult = Math.max(0, Math.round(bonusSteps));
+    if (this.active) {
+      this.multiplier = this.stepCount + this.cometBonusMult;
+    }
   }
 
   get currentTimeoutSec(): number {
@@ -110,7 +119,7 @@ export class ComboSystem {
 
     this.active = true;
     this.stepCount += 1;
-    this.multiplier = this.stepCount;
+    this.multiplier = this.stepCount + this.cometBonusMult;
     this.baseScore += points;
     this.timer = this.timeoutSec;
 
@@ -140,7 +149,7 @@ export class ComboSystem {
     const points = Math.max(1, Math.round(bonusBasePoints * this.incomeMultiplier * zoneMult));
     this.active = true;
     this.stepCount += 1;
-    this.multiplier = this.stepCount;
+    this.multiplier = this.stepCount + this.cometBonusMult;
     this.baseScore += points;
     this.timer = this.timeoutSec;
 
@@ -171,7 +180,7 @@ export class ComboSystem {
     if (!this.active) {
       this.active = true;
       this.stepCount = 1;
-      this.multiplier = 1;
+      this.multiplier = 1 + this.cometBonusMult;
     }
     this.grindCarry += meters * this.config.baseScores.grindPerMeter * this.incomeMultiplier * zoneMult;
     const whole = Math.floor(this.grindCarry);

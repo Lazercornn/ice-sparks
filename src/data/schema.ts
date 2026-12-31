@@ -435,7 +435,7 @@ function parseArchSpec(ar: unknown, ctx: string, boundX: number, boundZ: number,
 }
 
 /** Runtime-валидатор rinks.json (проверяет слоты, уникальность ID и границы арены). */
-export function parseRinksConfig(raw: unknown, arenaX = 21.1, arenaZ = 14.1): RinksConfig {
+export function parseRinksConfig(raw: unknown, arenaX = 27.6, arenaZ = 18.5): RinksConfig {
   if (!isRecord(raw)) throw new DataValidationError('rinks.json: ожидается объект');
   expectExactKeys(raw, ['rinks'], 'rinks.json');
   if (!Array.isArray(raw.rinks) || raw.rinks.length === 0) {

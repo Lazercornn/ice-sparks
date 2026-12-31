@@ -3,15 +3,24 @@ import { createDefaultSave } from '../src/core/SaveSystem';
 import { DEFAULT_RINKS, DEFAULT_SKATES, DEFAULT_UPGRADES } from '../src/data/schema';
 import {
   calcAudienceComboBonus,
+  calcCometRewardSparks,
   calcGlobalIncomeMultiplier,
   calcPassiveIncomePerSec,
+  calcPrestigeMultiplier,
   calcRinkProgress,
   getComboTimeoutSec,
   getUpgradeCost,
   getUpgradeMultiplier,
   getUpgradeSpec,
 } from '../src/economy/EconomyFormulas';
-import { findNextQuickBuy, tryBuyOrEquipSkate, tryBuyRinkSlot, tryBuyUpgrade } from '../src/economy/ProgressionService';
+import {
+  canActivatePrestige,
+  findNextQuickBuy,
+  tryActivatePrestige,
+  tryBuyOrEquipSkate,
+  tryBuyRinkSlot,
+  tryBuyUpgrade,
+} from '../src/economy/ProgressionService';
 
 describe('EconomyFormulas: кривые стоимости, капы статов и баланс дохода', () => {
   it('цены характеристик растут экспоненциально и блокируются на maxLevel = 8', () => {
@@ -109,5 +118,47 @@ describe('ProgressionService: покупки без отрицательного
       expect(tryBuyRinkSlot(state, slot.id)).toBeNull();
     }
     expect(calcRinkProgress(state.unlockedSlots, rink)).toBe(1);
+  });
+
+  it('Престиж «Звёздный лёд» доступен только на 100%, даёт +100% к доходу, сохраняет коньки и сбрасывает пруд/навыки', () => {
+    const rink = DEFAULT_RINKS.rinks[0]!;
+    let state = {
+      ...createDefaultSave(),
+      sparks: 12_500,
+      bestCombo: 9400,
+      ownedSkates: ['yard', 'hockey', 'neon'],
+      equippedSkateId: 'neon',
+      upgradeLevels: { speed: 6, jump: 5, spin: 7, comboTimer: 4 },
+      unlockedSlots: rink.slots.slice(0, 13).map((s) => s.id),
+      collectedOrbs: ['orb_1', 'orb_2'],
+    };
+
+    // На 13/14 слотах Престиж закрыт
+    expect(canActivatePrestige(state)).toBe(false);
+    expect(tryActivatePrestige(state)).toBeNull();
+
+    // Открываем 14-й слот (100%)
+    state = { ...state, unlockedSlots: rink.slots.map((s) => s.id) };
+    expect(canActivatePrestige(state)).toBe(true);
+
+    const baseIncome = calcGlobalIncomeMultiplier(state.equippedSkateId, [], rink, 0);
+    const prestiged = tryActivatePrestige(state)!;
+    expect(prestiged).not.toBeNull();
+    expect(prestiged.prestigeLevel).toBe(1);
+    expect(calcPrestigeMultiplier(prestiged.prestigeLevel)).toBe(2);
+    expect(prestiged.sparks).toBe(0);
+    expect(prestiged.unlockedSlots).toEqual([]);
+    expect(prestiged.collectedOrbs).toEqual([]);
+    expect(prestiged.upgradeLevels).toEqual({ speed: 0, jump: 0, spin: 0, comboTimer: 0 });
+    // Коньки и рекорд комбо сохранены!
+    expect(prestiged.ownedSkates).toEqual(['yard', 'hockey', 'neon']);
+    expect(prestiged.equippedSkateId).toBe('neon');
+    expect(prestiged.bestCombo).toBe(9400);
+
+    const nextIncome = calcGlobalIncomeMultiplier(prestiged.equippedSkateId, [], rink, prestiged.prestigeLevel);
+    expect(nextIncome).toBeCloseTo(baseIncome * 2, 6);
+
+    // Награда «Ледяной кометы» тоже масштабируется от Престижа и коньков
+    expect(calcCometRewardSparks('neon', [], rink, 1)).toBe(calcCometRewardSparks('neon', [], rink, 0) * 2);
   });
 });

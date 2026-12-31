@@ -1,37 +1,55 @@
 import { create } from 'zustand';
 import type { SaveDataV1, UpgradeId } from '../shared/types';
+import { clamp } from '../shared/math';
 import { createDefaultSave, defaultSaveSystem } from '../core/SaveSystem';
 import { gameBus } from '../core/gameBus';
-import { findNextQuickBuy, tryBuyOrEquipSkate, tryBuyRinkSlot, tryBuyUpgrade } from './ProgressionService';
+import {
+  findNextQuickBuy,
+  tryActivatePrestige,
+  tryBuyOrEquipSkate,
+  tryBuyRinkSlot,
+  tryBuyUpgrade,
+} from './ProgressionService';
 
 /**
- * Persistent / Economy store (Zustand).
- * Обновляется СТРОГО по дискретным событиям (покупки, банкинг комбо, сбор орба, пассив раз в 1.0 с).
+ * Persistent / Economy & Shell store (Zustand).
+ * Обновляется СТРОГО по дискретным событиям (покупки, престиж, кометы, банкинг, пассив раз в 1.0 с, пауза/звук).
  */
 
 export interface GameStore extends SaveDataV1 {
   audioUnlocked: boolean;
+  gameStarted: boolean;
+  paused: boolean;
   shopOpen: boolean;
+  prestigeModalOpen: boolean;
   setAudioUnlocked: (v: boolean) => void;
+  startGame: () => void;
+  setPaused: (paused: boolean) => void;
+  togglePaused: () => void;
   setShopOpen: (open: boolean) => void;
   toggleShop: () => void;
+  setPrestigeModalOpen: (open: boolean) => void;
+  setSoundVolume: (volume: number) => void;
+  toggleSoundMuted: () => void;
   addSparks: (amount: number, comboTotal?: number) => void;
   collectOrb: (orbId: string, sparks: number) => boolean;
   buyUpgrade: (id: UpgradeId) => boolean;
   buyOrEquipSkate: (skateId: string) => boolean;
   buySlot: (slotId: string) => boolean;
   quickBuyNext: () => boolean;
+  activatePrestige: () => boolean;
   resetProgress: () => void;
   markJump: () => void;
   markBrake: () => void;
   markSpin: () => void;
 }
 
-function extractSaveSnapshot(s: GameStore): SaveDataV1 {
+export function extractSaveSnapshot(s: SaveDataV1): SaveDataV1 {
   return {
     version: 1,
     sparks: s.sparks,
     bestCombo: s.bestCombo,
+    prestigeLevel: s.prestigeLevel,
     upgradeLevels: s.upgradeLevels,
     ownedSkates: s.ownedSkates,
     equippedSkateId: s.equippedSkateId,
@@ -40,6 +58,8 @@ function extractSaveSnapshot(s: GameStore): SaveDataV1 {
     learnedJump: s.learnedJump,
     learnedBrake: s.learnedBrake,
     learnedSpin: s.learnedSpin,
+    soundVolume: s.soundVolume,
+    soundMuted: s.soundMuted,
   };
 }
 
@@ -48,11 +68,58 @@ const initialSave = defaultSaveSystem.load();
 export const useGameStore = create<GameStore>((set, get) => ({
   ...initialSave,
   audioUnlocked: false,
+  gameStarted: false,
+  paused: false,
   shopOpen: false,
+  prestigeModalOpen: false,
 
   setAudioUnlocked: (v) => set({ audioUnlocked: v }),
+
+  startGame: () => {
+    if (get().gameStarted) return;
+    set({ gameStarted: true, paused: false });
+    gameBus.emit('shell:startGame', {});
+  },
+
+  setPaused: (paused) => {
+    if (!get().gameStarted) return;
+    set({ paused, ...(paused ? { shopOpen: false } : {}) });
+    gameBus.emit('shell:setPaused', { paused });
+  },
+
+  togglePaused: () => {
+    const s = get();
+    if (!s.gameStarted) return;
+    const next = !s.paused;
+    set({ paused: next, ...(next ? { shopOpen: false } : {}) });
+    gameBus.emit('shell:setPaused', { paused: next });
+  },
+
   setShopOpen: (open) => set({ shopOpen: open }),
-  toggleShop: () => set((s) => ({ shopOpen: !s.shopOpen })),
+  toggleShop: () => set((s) => (s.paused || !s.gameStarted ? s : { shopOpen: !s.shopOpen })),
+  setPrestigeModalOpen: (open) => set({ prestigeModalOpen: open }),
+
+  setSoundVolume: (volume) => {
+    const clean = clamp(Number.isFinite(volume) ? volume : 0.8, 0, 1);
+    const muted = clean <= 0.001 ? true : false;
+    set((s) => {
+      const next = { ...s, soundVolume: clean, soundMuted: muted };
+      defaultSaveSystem.save(extractSaveSnapshot(next));
+      return { soundVolume: clean, soundMuted: muted };
+    });
+    gameBus.emit('audio:setSettings', { volume: clean, muted });
+  },
+
+  toggleSoundMuted: () => {
+    set((s) => {
+      const nextMuted = !s.soundMuted;
+      const nextVol = !nextMuted && s.soundVolume < 0.05 ? 0.8 : s.soundVolume;
+      const next = { ...s, soundMuted: nextMuted, soundVolume: nextVol };
+      defaultSaveSystem.save(extractSaveSnapshot(next));
+      gameBus.emit('audio:setSettings', { volume: nextVol, muted: nextMuted });
+      return { soundMuted: nextMuted, soundVolume: nextVol };
+    });
+  },
 
   addSparks: (amount, comboTotal = 0) => {
     if (!Number.isFinite(amount) || amount <= 0) return;
@@ -109,7 +176,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   quickBuyNext: () => {
-    const snap = extractSaveSnapshot(get());
+    const cur = get();
+    if (!cur.gameStarted || cur.paused) return false;
+    const snap = extractSaveSnapshot(cur);
     const candidate = findNextQuickBuy(snap);
     if (!candidate || !candidate.affordable) return false;
     if (candidate.kind === 'upgrade') return get().buyUpgrade(candidate.id);
@@ -117,11 +186,23 @@ export const useGameStore = create<GameStore>((set, get) => ({
     return get().buySlot(candidate.id);
   },
 
+  activatePrestige: () => {
+    const snap = extractSaveSnapshot(get());
+    const next = tryActivatePrestige(snap);
+    if (!next) return false;
+    defaultSaveSystem.save(next);
+    set({ ...next, prestigeModalOpen: false, shopOpen: false });
+    gameBus.emit('progression:prestige', { prestigeLevel: next.prestigeLevel });
+    return true;
+  },
+
   resetProgress: () => {
+    const { soundVolume, soundMuted } = get();
     defaultSaveSystem.clear();
-    const fresh = createDefaultSave();
+    const fresh: SaveDataV1 = { ...createDefaultSave(), soundVolume, soundMuted };
     defaultSaveSystem.save(fresh);
-    set({ ...fresh, shopOpen: false });
+    set({ ...fresh, paused: false, shopOpen: false, prestigeModalOpen: false });
+    gameBus.emit('shell:setPaused', { paused: false });
     gameBus.emit('progression:reset', {});
   },
 

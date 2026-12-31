@@ -3,12 +3,13 @@ import { DEFAULT_RINKS, DEFAULT_SKATES, DEFAULT_UPGRADES } from '../data/schema'
 import {
   calcGlobalIncomeMultiplier,
   calcPassiveIncomePerSec,
+  calcPrestigeMultiplier,
   calcRinkProgress,
   getComboTimeoutSec,
   getUpgradeCost,
   getUpgradeMultiplier,
 } from '../economy/EconomyFormulas';
-import { findNextQuickBuy } from '../economy/ProgressionService';
+import { canActivatePrestige, findNextQuickBuy } from '../economy/ProgressionService';
 import { useGameStore } from '../economy/useGameStore';
 import type { SaveDataV1, UpgradeSpec } from '../shared/types';
 
@@ -24,14 +25,19 @@ function formatUpgradeEffect(spec: UpgradeSpec, level: number): string {
 
 /**
  * Полупрозрачная боковая панель «Живого магазина» (glassmorphism) поверх живого 3D-катка.
- * Не блокирует обзор пруда: купленные объекты тут же выпрыгивают на лёд с pop-in анимацией.
+ * На 100% застройки открывает кнопку Престижа — «Звёздный лёд».
  */
 export function ShopDrawer() {
   const [tab, setTab] = useState<ShopTab>('rink');
 
+  const gameStarted = useGameStore((s) => s.gameStarted);
+  const paused = useGameStore((s) => s.paused);
   const shopOpen = useGameStore((s) => s.shopOpen);
   const setShopOpen = useGameStore((s) => s.setShopOpen);
+  const setPrestigeModalOpen = useGameStore((s) => s.setPrestigeModalOpen);
+
   const sparks = useGameStore((s) => s.sparks);
+  const prestigeLevel = useGameStore((s) => s.prestigeLevel);
   const upgradeLevels = useGameStore((s) => s.upgradeLevels);
   const ownedSkates = useGameStore((s) => s.ownedSkates);
   const equippedSkateId = useGameStore((s) => s.equippedSkateId);
@@ -41,23 +47,26 @@ export function ShopDrawer() {
   const learnedJump = useGameStore((s) => s.learnedJump);
   const learnedBrake = useGameStore((s) => s.learnedBrake);
   const learnedSpin = useGameStore((s) => s.learnedSpin);
+  const soundVolume = useGameStore((s) => s.soundVolume);
+  const soundMuted = useGameStore((s) => s.soundMuted);
 
   const buyUpgrade = useGameStore((s) => s.buyUpgrade);
   const buyOrEquipSkate = useGameStore((s) => s.buyOrEquipSkate);
   const buySlot = useGameStore((s) => s.buySlot);
   const quickBuyNext = useGameStore((s) => s.quickBuyNext);
 
-  if (!shopOpen) return null;
+  if (!gameStarted || paused || !shopOpen) return null;
 
   const rink = DEFAULT_RINKS.rinks[0]!;
   const progressPct = Math.round(calcRinkProgress(unlockedSlots, rink) * 100);
-  const incomeMult = calcGlobalIncomeMultiplier(equippedSkateId, unlockedSlots, rink);
-  const passive = calcPassiveIncomePerSec(equippedSkateId, unlockedSlots, rink);
+  const incomeMult = calcGlobalIncomeMultiplier(equippedSkateId, unlockedSlots, rink, prestigeLevel);
+  const passive = calcPassiveIncomePerSec(equippedSkateId, unlockedSlots, rink, prestigeLevel);
 
   const snap: SaveDataV1 = {
     version: 1,
     sparks,
     bestCombo,
+    prestigeLevel,
     upgradeLevels,
     ownedSkates,
     equippedSkateId,
@@ -66,8 +75,11 @@ export function ShopDrawer() {
     learnedJump,
     learnedBrake,
     learnedSpin,
+    soundVolume,
+    soundMuted,
   };
   const quickBuy = findNextQuickBuy(snap);
+  const prestigeReady = canActivatePrestige(snap);
 
   return (
     <aside className="pointer-events-auto absolute bottom-4 right-4 top-4 z-30 flex w-92 flex-col overflow-hidden rounded-3xl border border-white/20 bg-slate-950/65 text-white shadow-2xl backdrop-blur-xl">
@@ -75,7 +87,14 @@ export function ShopDrawer() {
       <div className="border-b border-white/15 px-4 pb-3 pt-3.5">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-base font-extrabold tracking-wide text-white">Мастерская праздника</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-extrabold tracking-wide text-white">Мастерская праздника</h2>
+              {prestigeLevel > 0 && (
+                <span className="rounded-full border border-emerald-300/40 bg-emerald-400/15 px-2 py-0.5 text-[10px] font-extrabold text-emerald-200">
+                  ★ Ур. {prestigeLevel}
+                </span>
+              )}
+            </div>
             <p className="text-[11px] text-slate-300">
               Доход трюков <span className="font-bold text-amber-300">×{incomeMult.toFixed(2)}</span>
               {passive > 0 ? ` · уют +${passive}/с` : ''}
@@ -89,6 +108,25 @@ export function ShopDrawer() {
             Закрыть
           </button>
         </div>
+
+        {/* Кнопка Престижа «Звёздный лёд» при 100% застройки */}
+        {prestigeReady && (
+          <button
+            type="button"
+            onClick={() => setPrestigeModalOpen(true)}
+            className="mt-2.5 flex w-full items-center justify-between rounded-xl border border-emerald-300/75 bg-gradient-to-r from-emerald-500/30 via-teal-400/25 to-cyan-400/30 px-3 py-2 text-left text-xs text-emerald-100 shadow-lg transition hover:brightness-110"
+          >
+            <div>
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-200">
+                ★ Престиж открыт (100%)
+              </div>
+              <div className="font-bold text-white">Звёздный лёд (+100% к доходу навсегда)</div>
+            </div>
+            <span className="shrink-0 rounded-lg bg-emerald-300 px-2.5 py-1 font-black text-slate-950">
+              ×{calcPrestigeMultiplier(prestigeLevel + 1)}
+            </span>
+          </button>
+        )}
 
         {/* Быстрая покупка (B / E) */}
         {quickBuy && (
@@ -267,8 +305,17 @@ export function ShopDrawer() {
                 />
               </div>
               {progressPct === 100 && (
-                <div className="mt-2 text-center text-xs font-extrabold text-emerald-300">
-                  ✦ Фестиваль зажжён на 100%! Над прудом сияет Аврора! ✦
+                <div className="mt-2.5 space-y-2">
+                  <div className="text-center text-xs font-extrabold text-emerald-300">
+                    ✦ Фестиваль зажжён на 100%! Салют и северное сияние над прудом! ✦
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPrestigeModalOpen(true)}
+                    className="w-full rounded-xl bg-gradient-to-r from-emerald-300 via-teal-300 to-cyan-300 py-2 text-xs font-black text-slate-950 shadow transition hover:brightness-105"
+                  >
+                    ★ Престиж: «Звёздный лёд» (+100% к доходу)
+                  </button>
                 </div>
               )}
             </div>

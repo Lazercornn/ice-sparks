@@ -106,6 +106,7 @@ export class AtmosphereController {
   private targetProgress = 0;
   private readonly scratchLantern = new THREE.Color('#FFB84D');
   private readonly auroraColor = new THREE.Color('#4FFFB0');
+  private readonly auroraColorB = new THREE.Color('#5CE1E6');
   private readonly baseIceEmissive = new THREE.Color('#1d4060');
   private readonly auroraIceEmissive = new THREE.Color('#1d5e58');
 
@@ -149,6 +150,7 @@ export class AtmosphereController {
     sky.uMid.value.copy(a.skyMid).lerp(b.skyMid, t);
     sky.uHorizon.value.copy(a.skyHorizon).lerp(b.skyHorizon, t);
     sky.uAuroraColor.value.copy(this.auroraColor);
+    sky.uAuroraColorB.value.copy(this.auroraColorB);
     const aurora = lerp(a.auroraStrength, b.auroraStrength, t);
     sky.uAuroraStrength.value = aurora;
     sky.uTime.value = time;

@@ -14,12 +14,14 @@ import {
 } from '../src/data/schema';
 
 describe('Валидация всех JSON-конфигов (src/data/)', () => {
-  it('physics.json, tricks.json, upgrades.json, skates.json и rinks.json валидны и согласованы', () => {
-    expect(DEFAULT_TUNING.arenaRadiusX).toBeCloseTo(21.1, 5);
-    expect(DEFAULT_TUNING.arenaRadiusZ).toBeCloseTo(14.1, 5);
+  it('physics.json, tricks.json, upgrades.json, skates.json и rinks.json валидны и согласованы (+30% пруд)', () => {
+    expect(DEFAULT_TUNING.arenaRadiusX).toBeCloseTo(27.6, 5);
+    expect(DEFAULT_TUNING.arenaRadiusZ).toBeCloseTo(18.5, 5);
 
     const rink = DEFAULT_RINKS.rinks[0]!;
     expect(rink.name).toBe('Замёрзший пруд');
+    expect(rink.pondRadiusX).toBeCloseTo(28.6, 5);
+    expect(rink.pondRadiusZ).toBeCloseTo(19.5, 5);
     expect(rink.pondRadiusX - DEFAULT_TUNING.arenaRadiusX).toBeGreaterThanOrEqual(0.8);
     expect(rink.pondRadiusZ - DEFAULT_TUNING.arenaRadiusZ).toBeGreaterThanOrEqual(0.8);
 
@@ -44,6 +46,8 @@ describe('Валидация всех JSON-конфигов (src/data/)', () => 
     expect(rink.slots).toHaveLength(14);
     expect(rink.slots[0]!.cost).toBe(80);
     expect(rink.slots[13]!.cost).toBe(200000);
+    // Главная фестивальная ёлка (слот 14) отодвинута вглубь северного снега за край пруда (-19.5 м).
+    expect(rink.slots[13]!.focus.z).toBeLessThanOrEqual(-22.5);
   });
 
   it('отклоняет неверные окна приземления и немонотонный staleDecay в tricks.json', () => {
@@ -112,7 +116,7 @@ describe('Валидация всех JSON-конфигов (src/data/)', () => 
                 rail: {
                   id: 'out_rail',
                   points: [
-                    { x: 20.9, y: 0.6, z: 13.9 },
+                    { x: 27.4, y: 0.6, z: 18.4 },
                     { x: 0, y: 0.6, z: 0 },
                   ],
                 },

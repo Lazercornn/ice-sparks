@@ -3,15 +3,15 @@
     {
       "id": "pond_01",
       "name": "Замёрзший пруд",
-      "pondRadiusX": 22.0,
-      "pondRadiusZ": 15.0,
+      "pondRadiusX": 28.6,
+      "pondRadiusZ": 19.5,
       "onboardingOrbs": [
-        { "id": "orb_1", "x": -0.6, "z": 5.2, "sparks": 8 },
-        { "id": "orb_2", "x": -1.7, "z": 3.0, "sparks": 8 },
-        { "id": "orb_3", "x": -3.1, "z": 0.9, "sparks": 10 },
-        { "id": "orb_4", "x": -4.6, "z": -1.3, "sparks": 10 },
-        { "id": "orb_5", "x": -5.6, "z": -3.7, "sparks": 12 },
-        { "id": "orb_6", "x": -5.9, "z": -6.2, "sparks": 15 }
+        { "id": "orb_1", "x": -0.8, "z": 7.4, "sparks": 8 },
+        { "id": "orb_2", "x": -2.2, "z": 4.4, "sparks": 8 },
+        { "id": "orb_3", "x": -4.0, "z": 1.4, "sparks": 10 },
+        { "id": "orb_4", "x": -6.0, "z": -1.6, "sparks": 10 },
+        { "id": "orb_5", "x": -7.3, "z": -4.8, "sparks": 12 },
+        { "id": "orb_6", "x": -7.7, "z": -8.2, "sparks": 15 }
       ],
       "slots": [
         {
@@ -22,11 +22,11 @@
           "synergyTag": "+30% к очкам в круге света",
           "cost": 80,
           "kind": "lantern",
-          "focus": { "x": -7.8, "y": 1.4, "z": -2.4 },
+          "focus": { "x": -10.2, "y": 1.4, "z": -3.2 },
           "globalTrickBonus": 0,
           "passivePerSec": 1,
           "lanternZoneMult": 1.3,
-          "lanterns": [{ "x": -7.8, "z": -2.4, "radius": 5.4 }]
+          "lanterns": [{ "x": -10.2, "z": -3.2, "radius": 6.4 }]
         },
         {
           "id": "slot_02_wooden_ramp",
@@ -36,18 +36,18 @@
           "synergyTag": "Трюковый трамплин",
           "cost": 180,
           "kind": "ramp",
-          "focus": { "x": -4.8, "y": 0.5, "z": 2.8 },
+          "focus": { "x": -6.2, "y": 0.5, "z": 3.8 },
           "globalTrickBonus": 0,
           "passivePerSec": 0,
           "ramp": {
             "id": "ramp_west_line",
-            "x": -4.8,
-            "z": 2.8,
+            "x": -6.2,
+            "z": 3.8,
             "angle": 2.96,
-            "length": 3.4,
-            "width": 2.6,
-            "height": 0.68,
-            "kickVy": 7.5
+            "length": 3.8,
+            "width": 2.8,
+            "height": 0.72,
+            "kickVy": 7.7
           }
         },
         {
@@ -58,7 +58,7 @@
           "synergyTag": "+10% ко всем трюкам",
           "cost": 350,
           "kind": "trees",
-          "focus": { "x": -14.0, "y": 2.0, "z": -12.5 },
+          "focus": { "x": -18.2, "y": 2.0, "z": -16.2 },
           "globalTrickBonus": 0.1,
           "passivePerSec": 2
         },
@@ -70,16 +70,16 @@
           "synergyTag": "Гринд и перепрыжки",
           "cost": 700,
           "kind": "rail",
-          "focus": { "x": -7.2, "y": 0.65, "z": -5.6 },
+          "focus": { "x": -9.4, "y": 0.65, "z": -7.3 },
           "globalTrickBonus": 0,
           "passivePerSec": 0,
           "rail": {
             "id": "rail_northwest_arc",
             "points": [
-              { "x": -5.6, "y": 0.55, "z": -1.2 },
-              { "x": -8.4, "y": 0.65, "z": -4.8 },
-              { "x": -7.2, "y": 0.68, "z": -8.6 },
-              { "x": -2.4, "y": 0.58, "z": -10.4 }
+              { "x": -7.3, "y": 0.55, "z": -1.6 },
+              { "x": -11.0, "y": 0.66, "z": -6.3 },
+              { "x": -9.4, "y": 0.7, "z": -11.3 },
+              { "x": -3.2, "y": 0.58, "z": -13.6 }
             ]
           }
         },
@@ -91,7 +91,7 @@
           "synergyTag": "+15% ко всем трюкам",
           "cost": 1400,
           "kind": "garlands",
-          "focus": { "x": 0, "y": 1.0, "z": -14.2 },
+          "focus": { "x": 0, "y": 1.0, "z": -18.6 },
           "globalTrickBonus": 0.15,
           "passivePerSec": 4
         },
@@ -103,7 +103,7 @@
           "synergyTag": "Бонус Искр за комбо ×4+",
           "cost": 2600,
           "kind": "audience",
-          "focus": { "x": 12.2, "y": 0.8, "z": -11.4 },
+          "focus": { "x": 15.8, "y": 0.8, "z": -14.8 },
           "globalTrickBonus": 0.08,
           "passivePerSec": 6,
           "audienceComboBonus": 0.2
@@ -116,16 +116,16 @@
           "synergyTag": "Обновляет таймер комбо и даёт +1×",
           "cost": 4800,
           "kind": "arch",
-          "focus": { "x": 7.6, "y": 1.6, "z": 1.2 },
+          "focus": { "x": 10.0, "y": 1.6, "z": 1.6 },
           "globalTrickBonus": 0,
           "passivePerSec": 8,
           "arch": {
             "id": "arch_east",
-            "x": 7.6,
-            "z": 1.2,
+            "x": 10.0,
+            "z": 1.6,
             "angle": 0.18,
-            "halfWidth": 2.2,
-            "height": 3.0
+            "halfWidth": 2.4,
+            "height": 3.2
           }
         },
         {
@@ -136,7 +136,7 @@
           "synergyTag": "+20% ко всем трюкам",
           "cost": 8500,
           "kind": "kiosk",
-          "focus": { "x": -9.5, "y": 1.6, "z": -16.8 },
+          "focus": { "x": -12.4, "y": 1.6, "z": -21.8 },
           "globalTrickBonus": 0.2,
           "passivePerSec": 14
         },
@@ -148,18 +148,18 @@
           "synergyTag": "Высокий вылет на 540°",
           "cost": 15000,
           "kind": "ramp",
-          "focus": { "x": 6.2, "y": 0.55, "z": -7.8 },
+          "focus": { "x": 8.2, "y": 0.55, "z": -10.2 },
           "globalTrickBonus": 0,
           "passivePerSec": 0,
           "ramp": {
             "id": "ramp_east_kicker",
-            "x": 6.2,
-            "z": -7.8,
+            "x": 8.2,
+            "z": -10.2,
             "angle": -0.55,
-            "length": 3.5,
-            "width": 2.7,
-            "height": 0.74,
-            "kickVy": 8.0
+            "length": 3.8,
+            "width": 2.8,
+            "height": 0.76,
+            "kickVy": 8.1
           }
         },
         {
@@ -170,14 +170,14 @@
           "synergyTag": "3 круга света по +30% к очкам",
           "cost": 26000,
           "kind": "lantern_alley",
-          "focus": { "x": 11.4, "y": 1.5, "z": -4.6 },
+          "focus": { "x": 14.8, "y": 1.5, "z": -6.0 },
           "globalTrickBonus": 0.1,
           "passivePerSec": 22,
           "lanternZoneMult": 1.3,
           "lanterns": [
-            { "x": 0.2, "z": -10.8, "radius": 5.2 },
-            { "x": 11.4, "z": -4.6, "radius": 5.2 },
-            { "x": 9.2, "z": 5.8, "radius": 5.0 }
+            { "x": 0.3, "z": -14.0, "radius": 6.2 },
+            { "x": 14.8, "z": -6.0, "radius": 6.2 },
+            { "x": 12.0, "z": 7.5, "radius": 6.0 }
           ]
         },
         {
@@ -188,17 +188,17 @@
           "synergyTag": "Длинный гринд и связка с аркой",
           "cost": 45000,
           "kind": "rail",
-          "focus": { "x": 11.0, "y": 0.62, "z": 1.5 },
+          "focus": { "x": 14.4, "y": 0.64, "z": 1.8 },
           "globalTrickBonus": 0,
           "passivePerSec": 0,
           "rail": {
             "id": "rail_east_long",
             "points": [
-              { "x": 3.6, "y": 0.52, "z": 8.2 },
-              { "x": 9.4, "y": 0.6, "z": 5.4 },
-              { "x": 12.6, "y": 0.65, "z": 0.6 },
-              { "x": 11.6, "y": 0.64, "z": -4.2 },
-              { "x": 8.8, "y": 0.56, "z": -7.8 }
+              { "x": 4.8, "y": 0.52, "z": 10.6 },
+              { "x": 12.2, "y": 0.6, "z": 7.0 },
+              { "x": 16.4, "y": 0.66, "z": 0.8 },
+              { "x": 15.0, "y": 0.64, "z": -5.5 },
+              { "x": 11.4, "y": 0.56, "z": -10.2 }
             ]
           }
         },
@@ -210,7 +210,7 @@
           "synergyTag": "+25% к трюкам и усиление зрителей ×4+",
           "cost": 75000,
           "kind": "snowman_tribune",
-          "focus": { "x": -16.8, "y": 1.6, "z": -6.8 },
+          "focus": { "x": -21.8, "y": 1.6, "z": -8.8 },
           "globalTrickBonus": 0.25,
           "passivePerSec": 36,
           "audienceComboBonus": 0.25
@@ -223,27 +223,27 @@
           "synergyTag": "Обновляет таймер комбо и даёт +1×",
           "cost": 120000,
           "kind": "arch",
-          "focus": { "x": -0.6, "y": 1.6, "z": -5.6 },
+          "focus": { "x": -0.8, "y": 1.6, "z": -7.4 },
           "globalTrickBonus": 0,
           "passivePerSec": 50,
           "arch": {
             "id": "arch_north_center",
-            "x": -0.6,
-            "z": -5.6,
+            "x": -0.8,
+            "z": -7.4,
             "angle": 1.52,
-            "halfWidth": 2.2,
-            "height": 3.0
+            "halfWidth": 2.4,
+            "height": 3.2
           }
         },
         {
           "id": "slot_14_grand_tree",
           "order": 14,
           "name": "Главная фестивальная ёлка",
-          "description": "Королева зимнего праздника, зажигающая северное сияние",
-          "synergyTag": "+40% к трюкам и 100% сияние фестиваля!",
+          "description": "Королева зимнего праздника, зажигающая салют и северное сияние",
+          "synergyTag": "+40% к трюкам, салют и 100% сияние фестиваля!",
           "cost": 200000,
           "kind": "grand_tree",
-          "focus": { "x": 0.0, "y": 3.5, "z": -16.4 },
+          "focus": { "x": 0.0, "y": 3.8, "z": -22.8 },
           "globalTrickBonus": 0.4,
           "passivePerSec": 85
         }

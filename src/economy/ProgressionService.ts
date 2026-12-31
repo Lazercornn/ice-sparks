@@ -1,10 +1,9 @@
 import type { SaveDataV1, UpgradeId } from '../shared/types';
 import { DEFAULT_RINKS, DEFAULT_SKATES, DEFAULT_UPGRADES } from '../data/schema';
-import { getUpgradeCost } from './EconomyFormulas';
+import { calcRinkProgress, getUpgradeCost } from './EconomyFormulas';
 
 /**
- * Чистый сервис покупок и поиска лучшей «Быстрой покупки» (B / E).
- * Не мутирует входной стейт — возвращает новый снимок или null при отказе.
+ * Чистый сервис покупок, Престижа («Звёздный лёд») и поиска лучшей «Быстрой покупки» (B / E).
  */
 
 export type QuickBuyCandidate =
@@ -30,7 +29,10 @@ export function tryBuyUpgrade(state: SaveDataV1, id: UpgradeId): SaveDataV1 | nu
   };
 }
 
-export function tryBuyOrEquipSkate(state: SaveDataV1, skateId: string): { next: SaveDataV1; purchased: boolean } | null {
+export function tryBuyOrEquipSkate(
+  state: SaveDataV1,
+  skateId: string,
+): { next: SaveDataV1; purchased: boolean } | null {
   const spec = DEFAULT_SKATES.skates.find((s) => s.id === skateId);
   if (!spec) return null;
 
@@ -68,7 +70,35 @@ export function tryBuyRinkSlot(state: SaveDataV1, slotId: string): SaveDataV1 | 
   };
 }
 
-/** Находит самую доступную (минимальную по цене) ещё не купленную цель из всех 3 веток. */
+export function canActivatePrestige(state: SaveDataV1): boolean {
+  const rink = DEFAULT_RINKS.rinks[0];
+  if (!rink) return false;
+  return calcRinkProgress(state.unlockedSlots, rink) >= 1.0 - 1e-6;
+}
+
+/**
+ * Переход Престижа «Звёздный лёд»:
+ * - Доступен только при 100% застройки участка.
+ * - Даёт +1 к prestigeLevel (+100% постоянного множителя дохода) и сохраняет всю коллекцию купленных коньков!
+ * - Сбрасывает пруд (0/14), баланс Искр, уровни навыков и возрождает 6 стартовых Искр.
+ */
+export function tryActivatePrestige(state: SaveDataV1): SaveDataV1 | null {
+  if (!canActivatePrestige(state)) return null;
+  return {
+    ...state,
+    sparks: 0,
+    prestigeLevel: state.prestigeLevel + 1,
+    upgradeLevels: {
+      speed: 0,
+      jump: 0,
+      spin: 0,
+      comboTimer: 0,
+    },
+    unlockedSlots: [],
+    collectedOrbs: [],
+  };
+}
+
 export function findNextQuickBuy(state: SaveDataV1): QuickBuyCandidate | null {
   const candidates: QuickBuyCandidate[] = [];
 
@@ -95,7 +125,7 @@ export function findNextQuickBuy(state: SaveDataV1): QuickBuyCandidate | null {
         cost: sk.cost,
         affordable: state.sparks >= sk.cost,
       });
-      break; // Показываем ближайший некупленный тир коньков
+      break;
     }
   }
 
@@ -110,7 +140,7 @@ export function findNextQuickBuy(state: SaveDataV1): QuickBuyCandidate | null {
           cost: sl.cost,
           affordable: state.sparks >= sl.cost,
         });
-        break; // Показываем следующий по очереди слот участка
+        break;
       }
     }
   }

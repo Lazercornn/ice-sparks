@@ -325,7 +325,7 @@ describe('SkaterPhysics: движение, прокачка характерис
   it('Carving Boost: на дуге сохраняется и набирается больше скорости (+5–10%), чем без карвинга, с потолком', () => {
     const run = (efficiency: number) => {
       const h = new Harness({ ...DEFAULT_TUNING, carveEfficiency: efficiency });
-      h.setVelocity(0, -10);
+      h.setVelocity(0, -11);
       h.run(0.5, { moveX: 1 });
       return h.physics;
     };

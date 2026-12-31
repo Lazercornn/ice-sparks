@@ -11,9 +11,8 @@ const STATE_LABEL: Record<DebugStats['state'], string> = {
 };
 
 /**
- * Dev-оверлей (F9): FPS, draw calls, треугольники, состояние физики,
- * кнопки быстрого теста баланса (+1 000, +100 000 Искр), хитбоксы и сброс сохранения.
- * Расположен слева снизу, чтобы не перекрывать боковую панель Магазина справа.
+ * Dev-оверлей (F9): FPS, draw calls, треугольники, состояние физики, Престиж,
+ * кнопки быстрого теста баланса (+1 000, +100 000 Искр), вызов Ледяной кометы, хитбоксы и сброс сохранения.
  */
 export function DebugOverlay() {
   const [open, setOpen] = useState(false);
@@ -48,6 +47,7 @@ export function DebugOverlay() {
         ['Позиция', `${stats.posX.toFixed(1)}, ${stats.posY.toFixed(2)}, ${stats.posZ.toFixed(1)}`],
         ['Карвинг', stats.carve.toFixed(2)],
         ['Участок', `${stats.rinkProgress}%`],
+        ['Престиж', `Ур. ${stats.prestigeLevel} (×${1 + stats.prestigeLevel})`],
         ['Комбо', `x${stats.comboMult}`],
         ['Искры', sparks.toLocaleString('ru-RU')],
         ['Хитбоксы', stats.hitboxes ? 'вкл' : 'выкл'],
@@ -56,7 +56,7 @@ export function DebugOverlay() {
     : [];
 
   return (
-    <div className="pointer-events-auto absolute bottom-18 left-5 z-40 w-72 rounded-2xl border border-white/15 bg-slate-950/85 p-3 font-mono text-xs text-slate-100 shadow-2xl backdrop-blur">
+    <div className="pointer-events-auto absolute bottom-18 left-5 z-50 w-72 rounded-2xl border border-white/15 bg-slate-950/85 p-3 font-mono text-xs text-slate-100 shadow-2xl backdrop-blur">
       <div className="mb-2 flex items-center justify-between">
         <span className="font-bold text-cyan-300">Отладка (F9)</span>
         <button
@@ -95,6 +95,13 @@ export function DebugOverlay() {
           onClick={() => useGameStore.getState().addSparks(100000)}
         >
           +100 000 Искр
+        </button>
+        <button
+          type="button"
+          className="rounded bg-sky-500/25 px-2 py-1 text-[11px] text-sky-200 hover:bg-sky-500/40"
+          onClick={() => gameBus.emit('debug:spawnComet', {})}
+        >
+          Вызвать комету
         </button>
         <button
           type="button"
