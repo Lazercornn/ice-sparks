@@ -173,7 +173,8 @@ export class IceTrailSystem {
       uniforms: {
         uTime: { value: 0 },
         uLifetime: { value: LIFETIME },
-        uColor: { value: new THREE.Color('#ffffff') },
+        uColor: { value: new THREE.Color('#E8F4FA') },
+        uOpacity: { value: 0.72 },
       },
       vertexShader: /* glsl */ `
         attribute float aBirth;
@@ -194,13 +195,14 @@ export class IceTrailSystem {
       `,
       fragmentShader: /* glsl */ `
         uniform vec3 uColor;
+        uniform float uOpacity;
         varying float vAlpha;
         varying float vBreak;
         varying float vSide;
         void main() {
           if (vBreak > 0.001) discard;
           float edge = 1.0 - smoothstep(0.35, 1.0, abs(vSide));
-          float a = vAlpha * edge * 0.75;
+          float a = clamp(vAlpha * edge * uOpacity, 0.0, 1.0);
           if (a < 0.003) discard;
           gl_FragColor = vec4(uColor, a);
           #include <colorspace_fragment>
@@ -210,6 +212,12 @@ export class IceTrailSystem {
     this.left = new Ribbon(this.material);
     this.right = new Ribbon(this.material);
     this.group.add(this.left.mesh, this.right.mesh);
+  }
+
+  /** Меняет цвет и яркость ленточного следа при выборе/покупке нового тира коньков. */
+  setStyle(hexColor: string, opacity: number): void {
+    (this.material.uniforms.uColor!.value as THREE.Color).set(hexColor);
+    this.material.uniforms.uOpacity!.value = opacity;
   }
 
   /**

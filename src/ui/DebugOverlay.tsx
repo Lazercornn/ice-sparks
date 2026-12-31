@@ -10,7 +10,11 @@ const STATE_LABEL: Record<DebugStats['state'], string> = {
   grinding: 'гринд',
 };
 
-/** Dev-оверлей (F9): FPS, draw calls, треугольники, состояние физики, выдача Искр и хитбоксы. */
+/**
+ * Dev-оверлей (F9): FPS, draw calls, треугольники, состояние физики,
+ * кнопки быстрого теста баланса (+1 000, +100 000 Искр), хитбоксы и сброс сохранения.
+ * Расположен слева снизу, чтобы не перекрывать боковую панель Магазина справа.
+ */
 export function DebugOverlay() {
   const [open, setOpen] = useState(false);
   const [stats, setStats] = useState<DebugStats | null>(null);
@@ -43,8 +47,7 @@ export function DebugOverlay() {
         ['Состояние', STATE_LABEL[stats.state]],
         ['Позиция', `${stats.posX.toFixed(1)}, ${stats.posY.toFixed(2)}, ${stats.posZ.toFixed(1)}`],
         ['Карвинг', stats.carve.toFixed(2)],
-        ['Coyote', `${stats.coyoteMs.toFixed(0)} мс`],
-        ['Буфер прыжка', `${stats.jumpBufferMs.toFixed(0)} мс`],
+        ['Участок', `${stats.rinkProgress}%`],
         ['Комбо', `x${stats.comboMult}`],
         ['Искры', sparks.toLocaleString('ru-RU')],
         ['Хитбоксы', stats.hitboxes ? 'вкл' : 'выкл'],
@@ -53,7 +56,7 @@ export function DebugOverlay() {
     : [];
 
   return (
-    <div className="absolute right-4 top-4 w-68 rounded-xl border border-white/15 bg-slate-950/80 p-3 font-mono text-xs text-slate-100 shadow-xl backdrop-blur">
+    <div className="pointer-events-auto absolute bottom-18 left-5 z-40 w-72 rounded-2xl border border-white/15 bg-slate-950/85 p-3 font-mono text-xs text-slate-100 shadow-2xl backdrop-blur">
       <div className="mb-2 flex items-center justify-between">
         <span className="font-bold text-cyan-300">Отладка (F9)</span>
         <button
@@ -84,7 +87,14 @@ export function DebugOverlay() {
           className="rounded bg-amber-500/25 px-2 py-1 text-[11px] text-amber-200 hover:bg-amber-500/35"
           onClick={() => useGameStore.getState().addSparks(1000)}
         >
-          +1000 Искр
+          +1 000 Искр
+        </button>
+        <button
+          type="button"
+          className="rounded bg-amber-500/30 px-2 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-500/45"
+          onClick={() => useGameStore.getState().addSparks(100000)}
+        >
+          +100 000 Искр
         </button>
         <button
           type="button"
@@ -92,6 +102,13 @@ export function DebugOverlay() {
           onClick={() => gameBus.emit('debug:toggleHitboxes', {})}
         >
           Хитбоксы и сплайны
+        </button>
+        <button
+          type="button"
+          className="rounded bg-rose-500/25 px-2 py-1 text-[11px] text-rose-200 hover:bg-rose-500/40"
+          onClick={() => useGameStore.getState().resetProgress()}
+        >
+          Сбросить сохранение
         </button>
       </div>
     </div>

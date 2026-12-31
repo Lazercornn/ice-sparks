@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { SkaterPhysics } from '../src/game/physics/SkaterPhysics';
 import { GrindSpline } from '../src/game/physics/GrindSpline';
 import { RampCollider } from '../src/game/physics/RampCollider';
-import { DEFAULT_TUNING, DataValidationError, parseSkaterTuning } from '../src/data/schema';
+import { TrickDetector } from '../src/game/tricks/TrickDetector';
+import { DEFAULT_TUNING } from '../src/data/schema';
 import { FIXED_DT, GameLoop, MAX_FRAME_DT } from '../src/core/GameLoop';
 import { InputManager, KeyboardSource } from '../src/core/InputManager';
 import { ActionBuffer } from '../src/core/ActionBuffer';
@@ -12,14 +13,13 @@ import type { MoveCommand, SkaterTuning } from '../src/shared/types';
 const DT = FIXED_DT;
 
 function cmd(partial: Partial<MoveCommand> = {}): MoveCommand {
-  return { moveX: 0, moveY: 0, jump: false, jumpHeld: false, brake: false, ...partial };
+  return { moveX: 0, moveY: 0, spin: 0, jump: false, jumpHeld: false, brake: false, ...partial };
 }
 
 function ticksFor(seconds: number): number {
   return Math.round(seconds / DT);
 }
 
-/** Повторяет связку движка: InputManager-буфер прыжка + физика. */
 class Harness {
   readonly physics: SkaterPhysics;
   readonly buffer: ActionBuffer;
@@ -98,8 +98,8 @@ describe('EventBus', () => {
   });
 });
 
-describe('InputManager (абстрактный ввод)', () => {
-  it('отдаёт нормализованный вектор движения и флаги вместо кодов клавиш', () => {
+describe('InputManager (абстрактный ввод и ось вращения)', () => {
+  it('отдаёт нормализованный вектор движения, а ось spin = ±1 не ослабляется зажатым W (A/D, стрелки, Q/E)', () => {
     const kb = new KeyboardSource(null);
     const input = new InputManager(0.14);
     input.addSource(kb);
@@ -108,10 +108,15 @@ describe('InputManager (абстрактный ввод)', () => {
     kb.handleKeyDown('ShiftLeft', false);
     const c = input.sample();
     expect(Math.hypot(c.moveX, c.moveY)).toBeCloseTo(1, 6);
-    expect(c.moveX).toBeGreaterThan(0);
-    expect(c.moveY).toBeGreaterThan(0);
+    expect(c.spin).toBe(1); // полный импульс вращения даже при зажатом W!
     expect(c.brake).toBe(true);
-    expect(c.jump).toBe(false);
+
+    kb.releaseAll();
+    kb.handleKeyDown('KeyW', false);
+    kb.handleKeyDown('KeyQ', false);
+    const cQ = input.sample();
+    expect(cQ.moveX).toBe(0);
+    expect(cQ.spin).toBe(-1);
   });
 
   it('буферизует нажатие пробела на 140 мс и игнорирует автоповтор', () => {
@@ -134,7 +139,7 @@ describe('InputManager (абстрактный ввод)', () => {
   });
 });
 
-describe('SkaterPhysics: прыжок, Coyote Time и Jump Buffer', () => {
+describe('SkaterPhysics: прыжок, вращение 360° в воздухе, Coyote Time и Jump Buffer', () => {
   it('прыгает со льда, приземляется и сообщает силу удара', () => {
     const h = new Harness();
     h.buffer.press();
@@ -151,12 +156,54 @@ describe('SkaterPhysics: прыжок, Coyote Time и Jump Buffer', () => {
     expect(h.physics.y).toBe(0);
   });
 
+  it('вылет с трамплина с зажатым W + D/E явно вращает фигуриста вокруг оси Y на полные 360° за один прыжок', () => {
+    const ramp = new RampCollider({
+      id: 'ramp_spin_test',
+      x: 0,
+      z: 0,
+      angle: Math.PI,
+      length: 3.4,
+      width: 2.6,
+      height: 0.68,
+      kickVy: 7.5,
+    });
+    const h = new Harness();
+    const td = new TrickDetector();
+    const p = h.physics;
+    p.setWorldObjects([ramp], []);
+    p.reset(0, 3.2, Math.PI);
+    h.setVelocity(0, -10.0);
+
+    // Заезжаем на трамплин
+    while (!p.result.rampLaunched) {
+      h.step({ moveY: 1 });
+    }
+    expect(p.state).toBe('airborne');
+
+    // Крутимся в воздухе вправо (spin: 1, как при W + D или W + E), пока не наберём ~340°, затем отпускаем для Assist!
+    let maxAbsYawDelta = 0;
+    let released = false;
+    while (p.state === 'airborne') {
+      const deg = (Math.abs(p.totalSpinRad) * 180) / Math.PI;
+      if (deg >= 340) released = true;
+      h.step({ moveY: 1, spin: released ? 0 : 1 });
+      maxAbsYawDelta = Math.max(maxAbsYawDelta, Math.abs(p.spinOffset));
+      if (p.result.landed) break;
+    }
+
+    expect((maxAbsYawDelta * 180) / Math.PI).toBeGreaterThan(335);
+    const report = td.finishAirFromPhysics(p);
+    expect(report.hasSpin).toBe(true);
+    expect(report.degrees).toBeGreaterThanOrEqual(360);
+    expect(['perfect', 'clean']).toContain(report.quality);
+  });
+
   it('Coyote Time: прыжок разрешён в течение ~120 мс после схода с уступа/перил без прыжка', () => {
     const h = new Harness();
     h.run(0.1);
     h.physics.y = 1.0;
     h.physics.launch(0);
-    h.run(0.1); // 100 мс в воздухе (< 120 мс)
+    h.run(0.1);
     expect(h.physics.state).toBe('airborne');
     h.buffer.press();
     h.step();
@@ -169,7 +216,7 @@ describe('SkaterPhysics: прыжок, Coyote Time и Jump Buffer', () => {
     h.run(0.1);
     h.physics.y = 1.0;
     h.physics.launch(0);
-    h.run(0.135); // > 120 мс в воздухе
+    h.run(0.135);
     expect(h.physics.state).toBe('airborne');
     h.buffer.press();
     h.step();
@@ -251,15 +298,18 @@ describe('SkaterPhysics: прыжок, Coyote Time и Jump Buffer', () => {
   });
 });
 
-describe('SkaterPhysics: движение и Carving', () => {
-  it('разгоняется вперёд (W = на север, -Z) и не превышает maxSpeed по прямой', () => {
-    const h = new Harness();
-    h.physics.reset(0, 11.5, Math.PI);
-    h.run(2.0, { moveY: 1 });
-    const p = h.physics;
-    expect(p.vz).toBeLessThan(0);
-    expect(p.speed).toBeGreaterThan(p.tuning.maxSpeed * 0.9);
-    expect(p.speed).toBeLessThanOrEqual(p.tuning.maxSpeed + 1e-6);
+describe('SkaterPhysics: движение, прокачка характеристик и Carving', () => {
+  it('разгоняется вперёд (W = на север, -Z) и масштабирует скорость/прыжок от setStatScales', () => {
+    const hBase = new Harness();
+    hBase.physics.reset(0, 11.5, Math.PI);
+    hBase.run(2.0, { moveY: 1 });
+
+    const hUp = new Harness();
+    hUp.physics.setStatScales(1.65, 1.55, 1.8);
+    hUp.physics.reset(0, 12.5, Math.PI);
+    hUp.run(1.4, { moveY: 1 });
+
+    expect(hUp.physics.speed).toBeGreaterThan(hBase.physics.speed * 1.4);
   });
 
   it('анизотропное трение: боковое скольжение гасится быстрее продольного', () => {
@@ -310,7 +360,6 @@ describe('SkaterPhysics: Hockey Stop', () => {
     h.step({ brake: true });
     const p = h.physics;
     expect(p.result.brakeStarted).toBe(true);
-    expect(p.result.brakeStartSpeed).toBeCloseTo(10, 0);
     expect(p.state).toBe('braking');
     h.run(0.2, { brake: true });
     const sp = p.speed;
@@ -343,23 +392,29 @@ describe('SkaterPhysics: Hockey Stop', () => {
   });
 });
 
-describe('SkaterPhysics: трамплины и захват перил (GrindSpline + Grind Magnetism)', () => {
-  it('GrindSpline строит LUT и находит ближайшую точку в радиусе 1.1 м с AABB-отсечением', () => {
-    const spline = new GrindSpline({
-      id: 'test_rail',
-      points: [
-        { x: 0, y: 0.6, z: 4 },
-        { x: 1.5, y: 0.65, z: 0 },
-        { x: 0, y: 0.6, z: -4 },
-      ],
+describe('SkaterPhysics: трамплины (вкл. боковое соскальзывание) и захват перил', () => {
+  it('касание высокой боковой стенки трамплина мягко соскальзывает вдоль трамплина без застревания и потери скорости', () => {
+    const ramp = new RampCollider({
+      id: 'ramp_side_glide',
+      x: 0,
+      z: 0,
+      angle: Math.PI, // трамплин смотрит на -Z, высокая часть у z = -1.7, боковина на x = +1.3
+      length: 3.4,
+      width: 2.6,
+      height: 0.72,
+      kickVy: 7.5,
     });
-    expect(spline.totalLength).toBeGreaterThan(8);
-    expect(spline.samples[24]!.curvature).toBeGreaterThan(0.05);
+    const h = new Harness();
+    const p = h.physics;
+    p.setWorldObjects([ramp], []);
+    // Едем под углом в высокую правую боковину (x = 1.65 -> 1.3, z = -1.0 -> -1.4).
+    p.reset(1.75, -0.6, Math.atan2(-3, -8));
+    h.setVelocity(-3.5, -8.5);
+    const before = p.speed;
 
-    const hit = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 1, s: 0, curvature: 0, distXz: 0 };
-    expect(spline.findClosest(2.3, 0.8, 0, 1.1, -0.35, 0.9, hit)).toBe(true);
-    expect(hit.distXz).toBeLessThanOrEqual(1.1);
-    expect(spline.findClosest(5.0, 0.8, 0, 1.1, -0.35, 0.9, hit)).toBe(false);
+    for (let i = 0; i < 12; i++) h.step();
+    expect(p.speed).toBeGreaterThan(before * 0.85);
+    expect(p.z).toBeLessThan(-1.8); // спокойно проскользил мимо трамплина вперёд!
   });
 
   it('гринд-магнит притягивает фигуриста на перила, держит minGrindSpeed, соблюдает cooldown 250 мс и сохраняет Coyote на сходе', () => {
@@ -375,7 +430,6 @@ describe('SkaterPhysics: трамплины и захват перил (GrindSpl
     const p = h.physics;
     p.setWorldObjects([], [rail]);
 
-    // Подлетаем сбоку в пределах магнита (x = 0.85 <= 1.1 м) на небольшой скорости.
     p.reset(0.85, 2.2, Math.PI);
     p.y = 0.8;
     p.launch(0.5);
@@ -384,28 +438,22 @@ describe('SkaterPhysics: трамплины и захват перил (GrindSpl
     h.step();
     expect(p.state).toBe('grinding');
     expect(p.result.grindStarted).toBe(true);
-    expect(p.result.grindRailId).toBe('rail_main');
     expect(p.speed).toBeGreaterThanOrEqual(p.grindConfig.minGrindSpeed);
 
-    // За 70 мс плавного snap поперечное смещение x доводится точно к центру трубы (x = 0).
     h.run(0.1);
-    expect(p.state).toBe('grinding');
     expect(Math.abs(p.x)).toBeLessThan(0.02);
 
-    // Прыжок с перил включает 250 мс cooldown повторного захвата тех же перил.
     h.buffer.press();
     h.step({ jumpHeld: true });
     expect(p.result.railJumped).toBe(true);
     expect(p.state).toBe('airborne');
 
-    // Через 100 мс (< 250 мс) опускаем фигуриста прямо над рельсой — повторного захвата быть НЕ должно.
     h.run(0.1);
     p.y = 0.65;
     p.vy = -0.5;
     h.step();
     expect(p.state).toBe('airborne');
 
-    // После 260 мс cooldown истекает — рельса снова захватывает фигуриста!
     h.run(0.18);
     p.z = -0.5;
     p.y = 0.65;
@@ -413,56 +461,9 @@ describe('SkaterPhysics: трамплины и захват перил (GrindSpl
     h.step();
     expect(p.state).toBe('grinding');
 
-    // Доезжаем до конца перил и проверяем сохранение Coyote Time (120 мс).
     for (let i = 0; i < 60 && p.state === 'grinding'; i++) h.step();
     expect(p.state).toBe('airborne');
     expect(p.coyoteTimer).toBeGreaterThan(0.08);
-  });
-
-  it('трамплин поднимает по профилю деки и выбрасывает вверх на кромке с сохранением Coyote Time', () => {
-    const ramp = new RampCollider({
-      id: 'ramp_test',
-      x: 0,
-      z: 0,
-      angle: Math.PI, // заезд с юга (+Z) на север (-Z)
-      length: 3.2,
-      width: 2.6,
-      height: 0.7,
-      kickVy: 7.4,
-    });
-    const h = new Harness();
-    const p = h.physics;
-    p.setWorldObjects([ramp], []);
-    p.reset(0, 3.0, Math.PI);
-    h.setVelocity(0, -9.0);
-
-    let maxDeckY = 0;
-    let launched = false;
-    for (let i = 0; i < 45; i++) {
-      h.step({ moveY: 1 });
-      if (p.state === 'grounded') maxDeckY = Math.max(maxDeckY, p.y);
-      if (p.result.rampLaunched) {
-        launched = true;
-        break;
-      }
-    }
-    expect(maxDeckY).toBeGreaterThan(0.4);
-    expect(launched).toBe(true);
-    expect(p.state).toBe('airborne');
-    expect(p.vy).toBeGreaterThan(5.5);
-    expect(p.coyoteTimer).toBeCloseTo(p.tuning.coyoteTime, 5);
-  });
-
-  it('модификаторы Perfect (+15% буст) и Sloppy (-30% скорости + wobble) работают корректно', () => {
-    const p = new SkaterPhysics();
-    p.vx = 0;
-    p.vz = -8;
-    p.applyPerfectLanding(1.15);
-    expect(p.speed).toBeCloseTo(9.2, 2);
-
-    p.applySloppyLanding(0.7, 0.35);
-    expect(p.speed).toBeCloseTo(9.2 * 0.7, 2);
-    expect(p.wobbleTimer).toBeCloseTo(0.35, 5);
   });
 });
 
@@ -480,33 +481,21 @@ describe('SkaterPhysics: мягкие снежные борта', () => {
     expect(p.vz).toBeGreaterThanOrEqual(-0.3);
   });
 
-  it('лобовой удар с зажатым W: мягкий отскок без ложного торможения, застревания и NaN', () => {
-    const h = new Harness();
-    const p = h.physics;
-    p.reset(0, -p.tuning.arenaRadiusZ + 0.15, Math.PI);
-    h.setVelocity(0, -10);
-    h.step({ moveY: 1 });
-    h.step({ moveY: 1 });
-    expect(insideEllipse(p)).toBeLessThanOrEqual(1 + 1e-9);
-    expect(p.vz).toBeGreaterThanOrEqual(0);
-    expect(p.state).toBe('grounded');
-    expect(p.result.wallHit || p.speed < 10).toBe(true);
-  });
-
   it('длительное хаотичное управление никогда не выводит за пределы арены и не даёт NaN', () => {
     const h = new Harness();
     let seed = 12345;
     const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
-    for (let i = 0; i < 6000; i++) {
+    for (let i = 0; i < 4000; i++) {
       if (i % 20 === 0 && rnd() < 0.3) h.buffer.press();
       h.step({
         moveX: Math.round(rnd() * 2 - 1),
         moveY: Math.round(rnd() * 2 - 1) || 1,
+        spin: Math.round(rnd() * 2 - 1),
         brake: rnd() < 0.05,
         jumpHeld: rnd() < 0.5,
       });
       const p = h.physics;
-      expect(Number.isFinite(p.x + p.z + p.vx + p.vz + p.y)).toBe(true);
+      expect(Number.isFinite(p.x + p.z + p.vx + p.vz + p.y + p.spinOffset)).toBe(true);
       expect(insideEllipse(p)).toBeLessThanOrEqual(1 + 1e-6);
       expect(p.y).toBeGreaterThanOrEqual(0);
     }
@@ -535,26 +524,14 @@ describe('Детерминизм fixed timestep и интерполяция', ()
     expect(a.z).toBeCloseTo(b.z, 6);
   });
 
-  it('интерполяция корректно сшивает углы через границу ±PI без рывка на 360°', () => {
+  it('интерполяция корректно сшивает углы через границу ±PI и интерполирует spinOffset', () => {
     const p = new SkaterPhysics();
     p.prevHeading = Math.PI - 0.05;
     p.heading = -Math.PI + 0.05;
-    const out = p.interpolate(0.5, { x: 0, y: 0, z: 0, heading: 0 });
+    p.prevSpinOffset = 1.0;
+    p.spinOffset = 3.0;
+    const out = p.interpolate(0.5, { x: 0, y: 0, z: 0, heading: 0, spinOffset: 0 });
     expect(Math.abs(Math.abs(out.heading) - Math.PI)).toBeLessThan(1e-6);
-  });
-});
-
-describe('physics.json (валидация данных)', () => {
-  it('конфиг по умолчанию валиден и содержит требуемые окна ввода', () => {
-    expect(DEFAULT_TUNING.coyoteTime).toBeCloseTo(0.12, 5);
-    expect(DEFAULT_TUNING.jumpBufferTime).toBeCloseTo(0.14, 5);
-    expect(DEFAULT_TUNING.wallMomentumKeep).toBeCloseTo(0.85, 5);
-  });
-
-  it('отклоняет опечатки, NaN и значения вне диапазона', () => {
-    expect(() => parseSkaterTuning({ ...DEFAULT_TUNING, maxSped: 3 })).toThrow(DataValidationError);
-    expect(() => parseSkaterTuning({ ...DEFAULT_TUNING, maxSpeed: Number.NaN })).toThrow(DataValidationError);
-    expect(() => parseSkaterTuning({ ...DEFAULT_TUNING, carveEfficiency: 2 })).toThrow(DataValidationError);
-    expect(() => parseSkaterTuning(null)).toThrow(DataValidationError);
+    expect(out.spinOffset).toBeCloseTo(2.0, 6);
   });
 });

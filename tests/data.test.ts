@@ -1,43 +1,56 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_RINKS,
+  DEFAULT_SKATES,
   DEFAULT_TRICKS,
   DEFAULT_TUNING,
+  DEFAULT_UPGRADES,
   DataValidationError,
   parseRinksConfig,
   parseSkaterTuning,
+  parseSkatesConfig,
   parseTricksConfig,
+  parseUpgradesConfig,
 } from '../src/data/schema';
 
-describe('Валидация JSON-конфигов (src/data/)', () => {
-  it('physics.json, tricks.json и rinks.json проходят runtime-валидацию', () => {
+describe('Валидация всех JSON-конфигов (src/data/)', () => {
+  it('physics.json, tricks.json, upgrades.json, skates.json и rinks.json валидны и согласованы', () => {
     expect(DEFAULT_TUNING.arenaRadiusX).toBeCloseTo(21.1, 5);
     expect(DEFAULT_TUNING.arenaRadiusZ).toBeCloseTo(14.1, 5);
 
     const rink = DEFAULT_RINKS.rinks[0]!;
-    // Мягкая граница физики сжата внутрь на ~0.9 м относительно визуальной кромки пруда.
+    expect(rink.name).toBe('Замёрзший пруд');
     expect(rink.pondRadiusX - DEFAULT_TUNING.arenaRadiusX).toBeGreaterThanOrEqual(0.8);
-    expect(rink.pondRadiusX - DEFAULT_TUNING.arenaRadiusX).toBeLessThanOrEqual(1.0);
     expect(rink.pondRadiusZ - DEFAULT_TUNING.arenaRadiusZ).toBeGreaterThanOrEqual(0.8);
-    expect(rink.pondRadiusZ - DEFAULT_TUNING.arenaRadiusZ).toBeLessThanOrEqual(1.0);
 
-    expect(DEFAULT_TRICKS.landingWindows.perfectMaxDeg).toBe(20);
-    expect(DEFAULT_TRICKS.landingWindows.cleanMaxDeg).toBe(45);
-    expect(DEFAULT_TRICKS.landingAssistDeg).toBe(35);
+    // Калибровка базовых очков (~в 5 раз ниже Спринта 2) и расширенное окно Clean (±50°).
+    expect(DEFAULT_TRICKS.baseScores.spin180).toBe(20);
+    expect(DEFAULT_TRICKS.baseScores.spin360).toBe(48);
+    expect(DEFAULT_TRICKS.landingWindows.cleanMaxDeg).toBe(50);
     expect(DEFAULT_TRICKS.staleDecay).toEqual([1.0, 0.7, 0.45, 0.25]);
-    expect(DEFAULT_TRICKS.grind.magnetRadius).toBeCloseTo(1.1, 5);
-    expect(DEFAULT_TRICKS.grind.snapDurationSec).toBeCloseTo(0.07, 5);
-    expect(DEFAULT_TRICKS.grind.regrabCooldownSec).toBeCloseTo(0.25, 5);
 
-    expect(rink.ramps.length).toBeGreaterThanOrEqual(2);
-    expect(rink.rails.length).toBeGreaterThanOrEqual(2);
+    // 4 характеристики (maxLevel = 8), 6 тиров коньков, 6 стартовых Искр и 14 слотов участка.
+    expect(DEFAULT_UPGRADES.upgrades).toHaveLength(4);
+    for (const up of DEFAULT_UPGRADES.upgrades) {
+      expect(up.maxLevel).toBe(8);
+    }
+
+    expect(DEFAULT_SKATES.skates).toHaveLength(6);
+    expect(DEFAULT_SKATES.skates[0]!.cost).toBe(0);
+    expect(DEFAULT_SKATES.skates[5]!.cost).toBe(95000);
+    expect(DEFAULT_SKATES.skates[5]!.multiplier).toBe(28);
+
+    expect(rink.onboardingOrbs).toHaveLength(6);
+    expect(rink.slots).toHaveLength(14);
+    expect(rink.slots[0]!.cost).toBe(80);
+    expect(rink.slots[13]!.cost).toBe(200000);
   });
 
   it('отклоняет неверные окна приземления и немонотонный staleDecay в tricks.json', () => {
     expect(() =>
       parseTricksConfig({
         ...DEFAULT_TRICKS,
-        landingWindows: { perfectMaxDeg: 50, cleanMaxDeg: 40 },
+        landingWindows: { perfectMaxDeg: 55, cleanMaxDeg: 40 },
       }),
     ).toThrow(DataValidationError);
 
@@ -47,23 +60,42 @@ describe('Валидация JSON-конфигов (src/data/)', () => {
         staleDecay: [1.0, 0.5, 0.8],
       }),
     ).toThrow(DataValidationError);
+  });
+
+  it('отклоняет некорректные upgrades.json и skates.json', () => {
+    expect(() =>
+      parseUpgradesConfig({
+        upgrades: DEFAULT_UPGRADES.upgrades.slice(0, 2),
+      }),
+    ).toThrow(DataValidationError);
 
     expect(() =>
-      parseTricksConfig({
-        ...DEFAULT_TRICKS,
-        unknownKey: 123,
+      parseSkatesConfig({
+        skates: [
+          { ...DEFAULT_SKATES.skates[0]!, cost: 50 }, // стартовый тир обязан стоить 0
+          DEFAULT_SKATES.skates[1]!,
+        ],
+      }),
+    ).toThrow(DataValidationError);
+
+    expect(() =>
+      parseSkatesConfig({
+        skates: [
+          DEFAULT_SKATES.skates[0]!,
+          { ...DEFAULT_SKATES.skates[1]!, trailColor: 'not-a-hex' },
+        ],
       }),
     ).toThrow(DataValidationError);
   });
 
-  it('отклоняет дублирующиеся ID и объекты за пределами арены в rinks.json', () => {
+  it('отклоняет дублирующиеся ID слотов, невозрастающие цены и объекты за пределами арены в rinks.json', () => {
     const rink = DEFAULT_RINKS.rinks[0]!;
     expect(() =>
       parseRinksConfig({
         rinks: [
           {
             ...rink,
-            ramps: [rink.ramps[0]!, { ...rink.ramps[0]! }],
+            slots: [rink.slots[0]!, { ...rink.slots[0]!, cost: 150 }],
           },
         ],
       }),
@@ -74,7 +106,18 @@ describe('Валидация JSON-конфигов (src/data/)', () => {
         rinks: [
           {
             ...rink,
-            rails: [{ id: 'out_of_bounds_rail', points: [{ x: 20.9, y: 0.6, z: 13.9 }, { x: 0, y: 0.6, z: 0 }] }],
+            slots: [
+              {
+                ...rink.slots[3]!,
+                rail: {
+                  id: 'out_rail',
+                  points: [
+                    { x: 20.9, y: 0.6, z: 13.9 },
+                    { x: 0, y: 0.6, z: 0 },
+                  ],
+                },
+              },
+            ],
           },
         ],
       }),

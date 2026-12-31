@@ -1,24 +1,24 @@
 {
   "baseScores": {
-    "spin180": 100,
-    "spin360": 240,
-    "spin540": 420,
-    "spin720": 650,
-    "spinExtra180": 250,
-    "rampLaunch": 60,
-    "grindEntry": 90,
-    "grindPerMeter": 22,
-    "railTransfer": 140,
-    "carveArc": 45,
-    "hockeyStop": 55
+    "spin180": 20,
+    "spin360": 48,
+    "spin540": 85,
+    "spin720": 130,
+    "spinExtra180": 50,
+    "rampLaunch": 12,
+    "grindEntry": 18,
+    "grindPerMeter": 4.5,
+    "railTransfer": 28,
+    "carveArc": 9,
+    "hockeyStop": 11
   },
-  "spinRateDegPerSec": 510,
-  "minSpinConfirmDeg": 135,
-  "landingAssistDeg": 35,
-  "landingAssistRateDegPerSec": 480,
+  "spinRateDegPerSec": 600,
+  "minSpinConfirmDeg": 125,
+  "landingAssistDeg": 44,
+  "landingAssistRateDegPerSec": 360,
   "landingWindows": {
-    "perfectMaxDeg": 20,
-    "cleanMaxDeg": 45
+    "perfectMaxDeg": 22,
+    "cleanMaxDeg": 50
   },
   "landingModifiers": {
     "perfectScoreMult": 1.25,
@@ -30,7 +30,7 @@
   },
   "staleDecay": [1.0, 0.7, 0.45, 0.25],
   "combo": {
-    "timeoutSec": 2.6,
+    "timeoutSec": 2.5,
     "carveHoldThreshold": 0.28,
     "carveTimerDrainRate": 0.2,
     "brakeTimerDrainRate": 0.15,

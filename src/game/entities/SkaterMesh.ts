@@ -4,8 +4,8 @@ import { clamp, clamp01, damp } from '../../shared/math';
 
 /**
  * Low-Poly фигурист с процедурной анимацией:
- * крен корпуса (roll), squash & stretch на прыжке/приземлении, мах руками, развевающийся шарф.
- * Модель смотрит в +Z, локальный +X — сторона «right» физики.
+ * крен корпуса (roll), squash & stretch на прыжке/приземлении, плотная группировка при вращении в воздухе,
+ * смена стиля лезвий коньков по тиру, мах руками при Sloppy и развевающийся шарф.
  */
 
 const SCARF_SEGMENTS = 4;
@@ -17,6 +17,7 @@ export interface SkaterVisualInput {
   z: number;
   heading: number;
   spinOffset: number;
+  spinVel: number;
   vx: number;
   vz: number;
   vy: number;
@@ -36,20 +37,19 @@ export class SkaterMesh {
   private readonly armR = new THREE.Group();
   private readonly legL = new THREE.Group();
   private readonly legR = new THREE.Group();
+  private readonly bladeMaterial: THREE.MeshStandardMaterial;
   private readonly scarfTail: THREE.Mesh[] = [];
   private readonly scarfPoints: THREE.Vector3[] = [];
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
   readonly scarfGroup = new THREE.Group();
 
-  // Пружина squash/stretch (визуальная, на frameDt).
   private squash = 0;
   private squashVel = 0;
   private strideCycle = 0;
   private visualLean = 0;
   private time = 0;
 
-  // Scratch (zero-allocation в update).
   private readonly neck = new THREE.Vector3();
   private readonly tmp = new THREE.Vector3();
   private readonly tmp2 = new THREE.Vector3();
@@ -59,7 +59,15 @@ export class SkaterMesh {
     const pants = this.mat(new THREE.MeshStandardMaterial({ color: '#27365c', roughness: 0.8, flatShading: true }));
     const skin = this.mat(new THREE.MeshStandardMaterial({ color: '#f2c6a0', roughness: 0.8, flatShading: true }));
     const boots = this.mat(new THREE.MeshStandardMaterial({ color: '#f4f1ea', roughness: 0.6, flatShading: true }));
-    const blade = this.mat(new THREE.MeshStandardMaterial({ color: '#cfd8e6', roughness: 0.2, metalness: 0.9 }));
+    this.bladeMaterial = this.mat(
+      new THREE.MeshStandardMaterial({
+        color: '#cfd8e6',
+        emissive: '#000000',
+        emissiveIntensity: 0,
+        roughness: 0.18,
+        metalness: 0.92,
+      }),
+    );
     const hat = this.mat(new THREE.MeshStandardMaterial({ color: '#2f8f83', roughness: 0.8, flatShading: true }));
     const pom = this.mat(new THREE.MeshStandardMaterial({ color: '#fff6e8', roughness: 1, flatShading: true }));
     const scarf = this.mat(new THREE.MeshStandardMaterial({ color: '#ffc23d', roughness: 0.8, flatShading: true }));
@@ -68,23 +76,21 @@ export class SkaterMesh {
     this.root.add(this.leanPivot);
     this.leanPivot.add(this.body);
 
-    // Ноги: пивот у бедра, ботинок и лезвие внизу.
     const legGeo = this.geo(new THREE.BoxGeometry(0.16, 0.62, 0.18));
     legGeo.translate(0, -0.31, 0);
     const bootGeo = this.geo(new THREE.BoxGeometry(0.18, 0.18, 0.32));
     bootGeo.translate(0, -0.66, 0.04);
-    const bladeGeo = this.geo(new THREE.BoxGeometry(0.03, 0.05, 0.42));
+    const bladeGeo = this.geo(new THREE.BoxGeometry(0.04, 0.055, 0.44));
     bladeGeo.translate(0, -0.77, 0.04);
     for (const [leg, side] of [
       [this.legL, 1],
       [this.legR, -1],
     ] as const) {
       leg.position.set(0.12 * side, 0.8, 0);
-      leg.add(this.mesh(legGeo, pants), this.mesh(bootGeo, boots), this.mesh(bladeGeo, blade));
+      leg.add(this.mesh(legGeo, pants), this.mesh(bootGeo, boots), this.mesh(bladeGeo, this.bladeMaterial));
       this.body.add(leg);
     }
 
-    // Верх: торс, голова, шапка, руки.
     this.upper.position.set(0, 0.8, 0);
     this.body.add(this.upper);
     const torsoGeo = this.geo(new THREE.CylinderGeometry(0.2, 0.25, 0.62, 6));
@@ -122,7 +128,6 @@ export class SkaterMesh {
       this.upper.add(arm);
     }
 
-    // Шарф: сегменты живут в мировых координатах (отдельная группа в сцене).
     const segGeo = this.geo(new THREE.BoxGeometry(0.1, 0.03, SCARF_SEG_LEN));
     for (let i = 0; i < SCARF_SEGMENTS; i++) {
       const seg = this.mesh(segGeo, scarf);
@@ -132,7 +137,18 @@ export class SkaterMesh {
     for (let i = 0; i <= SCARF_SEGMENTS; i++) this.scarfPoints.push(new THREE.Vector3());
   }
 
-  /** Сброс шарфа в текущую позу (после телепорта). */
+  /** Мгновенно обновляет цвет и свечение лезвий при покупке/экипировке коньков. */
+  setBladeStyle(hexColor: string, tier: number): void {
+    this.bladeMaterial.color.set(hexColor);
+    if (tier >= 3) {
+      this.bladeMaterial.emissive.set(hexColor);
+      this.bladeMaterial.emissiveIntensity = 0.35 + (tier - 3) * 0.45;
+    } else {
+      this.bladeMaterial.emissive.set('#000000');
+      this.bladeMaterial.emissiveIntensity = 0;
+    }
+  }
+
   snapScarf(): void {
     this.root.updateMatrixWorld(true);
     this.upper.localToWorld(this.neck.set(0, 0.66, -0.12));
@@ -152,20 +168,32 @@ export class SkaterMesh {
     const d = Math.min(dt, 0.05);
     this.time += d;
     this.root.position.set(v.x, v.y, v.z);
+    // Явный визуальный поворот вокруг оси Y: курс движения + воздушное вращение!
     this.root.rotation.y = v.heading + v.spinOffset;
 
     const wobbling = v.wobble > 0.001;
     const wobbleWave = wobbling ? Math.sin(this.time * 34) * clamp01(v.wobble / 0.25) : 0;
 
-    // Крен корпуса (roll) вокруг продольной оси + комичное пошатывание на Sloppy.
-    this.visualLean = damp(this.visualLean, v.lean + wobbleWave * 0.36, 14, d);
-    this.leanPivot.rotation.z = -this.visualLean;
-
-    // Squash & stretch: пружина вокруг цели, в воздухе — группировка, на перилах — устойчивый присед.
     const airborne = v.state === 'airborne';
     const braking = v.state === 'braking';
     const grinding = v.state === 'grinding';
-    const target = airborne ? -0.08 : grinding ? -0.11 : braking ? -0.12 : -0.03 * clamp01(v.speed / 8);
+    const spinningInAir = airborne && Math.abs(v.spinVel) > 1.0;
+
+    // Лёгкий наклон оси вращения и крен корпуса.
+    const spinTilt = spinningInAir ? clamp(v.spinVel * 0.015, -0.18, 0.18) : 0;
+    this.visualLean = damp(this.visualLean, v.lean + spinTilt + wobbleWave * 0.36, 14, d);
+    this.leanPivot.rotation.z = -this.visualLean;
+
+    // Squash & stretch + плотная группировка при вращении в воздухе.
+    const target = spinningInAir
+      ? -0.13
+      : airborne
+        ? -0.07
+        : grinding
+          ? -0.11
+          : braking
+            ? -0.12
+            : -0.03 * clamp01(v.speed / 8);
     const k = 170;
     const c = 13;
     this.squashVel += (-(this.squash - target) * k - this.squashVel * c) * d;
@@ -175,33 +203,40 @@ export class SkaterMesh {
     const sxz = 1 - this.squash * 0.45;
     this.body.scale.set(sxz, sy, sxz);
 
-    // Наклон торса вперёд от скорости, назад при торможении.
-    const forwardTilt = braking ? -0.25 : grinding ? 0.24 : 0.12 + 0.22 * clamp01(v.speed / 10);
-    this.upper.rotation.x = damp(this.upper.rotation.x, forwardTilt, 10, d);
+    const forwardTilt = braking ? -0.25 : spinningInAir ? 0.22 : grinding ? 0.24 : 0.12 + 0.22 * clamp01(v.speed / 10);
+    this.upper.rotation.x = damp(this.upper.rotation.x, forwardTilt, 12, d);
 
-    // Ноги/руки: цикл толчков на земле, широкая балансировка на перилах и мах руками при wobble.
     const pushing = v.state === 'grounded' && v.speed > 0.3;
     this.strideCycle += d * (pushing ? 2.2 + v.speed * 0.35 : 0);
     const stride = pushing ? Math.sin(this.strideCycle) * clamp01(v.speed / 5) : 0;
-    const legTuck = airborne ? 0.45 : grinding ? 0.22 : 0;
-    this.legL.rotation.x = damp(this.legL.rotation.x, stride * 0.45 - legTuck, 14, d);
-    this.legR.rotation.x = damp(this.legR.rotation.x, -stride * 0.45 + (grinding ? -0.16 : legTuck * 0.4), 14, d);
-    this.legL.rotation.z = damp(this.legL.rotation.z, braking || grinding ? 0.18 : 0.04, 10, d);
-    this.legR.rotation.z = damp(this.legR.rotation.z, braking || grinding ? -0.18 : -0.04, 10, d);
+    const legTuck = spinningInAir ? 0.62 : airborne ? 0.42 : grinding ? 0.22 : 0;
+    this.legL.rotation.x = damp(this.legL.rotation.x, stride * 0.45 - legTuck, 16, d);
+    this.legR.rotation.x = damp(
+      this.legR.rotation.x,
+      -stride * 0.45 + (grinding ? -0.16 : spinningInAir ? -legTuck * 0.75 : legTuck * 0.4),
+      16,
+      d,
+    );
+    this.legL.rotation.z = damp(this.legL.rotation.z, braking || grinding ? 0.18 : spinningInAir ? 0.01 : 0.04, 12, d);
+    this.legR.rotation.z = damp(this.legR.rotation.z, braking || grinding ? -0.18 : spinningInAir ? -0.01 : -0.04, 12, d);
 
+    // При вращении в воздухе фигурист группирует руки к груди (как в настоящем акселе/тулупе!), а без вращения балансирует.
     const armSpread = wobbling
       ? 1.45 + wobbleWave * 0.45
-      : airborne
-        ? 1.25
-        : grinding
-          ? 1.32
-          : braking
-            ? 1.0
-            : 0.25 + 0.25 * v.carve;
-    this.armL.rotation.z = damp(this.armL.rotation.z, armSpread, 12, d);
-    this.armR.rotation.z = damp(this.armR.rotation.z, -(wobbling ? 1.45 - wobbleWave * 0.45 : armSpread), 12, d);
-    this.armL.rotation.x = damp(this.armL.rotation.x, wobbling ? wobbleWave * 0.7 : -stride * 0.6, 12, d);
-    this.armR.rotation.x = damp(this.armR.rotation.x, wobbling ? -wobbleWave * 0.7 : stride * 0.6, 12, d);
+      : spinningInAir
+        ? 0.18
+        : airborne
+          ? 1.15
+          : grinding
+            ? 1.32
+            : braking
+              ? 1.0
+              : 0.25 + 0.25 * v.carve;
+    this.armL.rotation.z = damp(this.armL.rotation.z, armSpread, 16, d);
+    this.armR.rotation.z = damp(this.armR.rotation.z, -(wobbling ? 1.45 - wobbleWave * 0.45 : armSpread), 16, d);
+    const armForward = spinningInAir ? -0.75 : 0;
+    this.armL.rotation.x = damp(this.armL.rotation.x, wobbling ? wobbleWave * 0.7 : armForward || -stride * 0.6, 16, d);
+    this.armR.rotation.x = damp(this.armR.rotation.x, wobbling ? -wobbleWave * 0.7 : armForward || stride * 0.6, 16, d);
 
     this.updateScarf(v, d);
   }
@@ -213,8 +248,6 @@ export class SkaterMesh {
     this.scarfGroup.clear();
   }
 
-  // ---------------------------------------------------------------------------
-
   private updateScarf(v: SkaterVisualInput, d: number): void {
     this.root.updateMatrixWorld(true);
     this.upper.localToWorld(this.neck.set(0, 0.66, -0.12));
@@ -223,17 +256,14 @@ export class SkaterMesh {
     if (!first) return;
     first.copy(this.neck);
 
-    // Ветер = встречный поток от движения + лёгкое провисание + трепет.
     const speed = v.speed;
-    const flow = clamp01(speed / 9);
-    let wx = 0;
-    let wz = 0;
-    if (speed > 0.05) {
+    const spinFlow = clamp01(Math.abs(v.spinVel) / 8);
+    const flow = Math.max(clamp01(speed / 9), spinFlow * 0.85);
+    let wx = -Math.sin(v.heading + v.spinOffset);
+    let wz = -Math.cos(v.heading + v.spinOffset);
+    if (speed > 0.25 && spinFlow < 0.3) {
       wx = -v.vx / speed;
       wz = -v.vz / speed;
-    } else {
-      wx = -Math.sin(v.heading);
-      wz = -Math.cos(v.heading);
     }
     const follow = 1 - Math.exp(-18 * d);
     for (let i = 1; i < pts.length; i++) {
@@ -241,13 +271,11 @@ export class SkaterMesh {
       const p = pts[i];
       if (!prev || !p) continue;
       const flutter = Math.sin(this.time * (9 + i * 2.5) + i * 1.3) * (0.05 + 0.1 * flow) * i;
-      // Направление сегмента: назад по потоку, вниз при малой скорости.
       const back = 0.25 + 0.75 * flow;
       const down = 1 - flow * 0.85 + (v.vy > 0 ? -0.3 : 0.2) * (v.state === 'airborne' ? 1 : 0);
       this.tmp.set(wx * back - wz * flutter, -Math.max(0.05, down), wz * back + wx * flutter);
       this.tmp.normalize().multiplyScalar(SCARF_SEG_LEN).add(prev);
       p.lerp(this.tmp, follow);
-      // Жёсткая длина сегмента.
       this.tmp2.subVectors(p, prev);
       const len = this.tmp2.length();
       if (len > 1e-5) p.copy(prev).addScaledVector(this.tmp2, SCARF_SEG_LEN / len);

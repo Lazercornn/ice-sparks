@@ -154,6 +154,28 @@ export class ParticlePool {
     }
   }
 
+  /** Вспышка снега и золотых искр при покупке/появлении объекта участка или проезде сквозь арку. */
+  emitSpawnPop(x: number, y: number, z: number, count = 32): void {
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.25;
+      const sp = 2.2 + Math.random() * 4.4;
+      const hex = i % 3 === 0 ? 0xffffff : i % 3 === 1 ? 0xffd166 : 0x4fffb0;
+      this.spawn(
+        x + (Math.random() - 0.5) * 0.6,
+        Math.max(0.15, y * 0.5) + Math.random() * 0.5,
+        z + (Math.random() - 0.5) * 0.6,
+        Math.cos(ang) * sp,
+        2.2 + Math.random() * 3.4,
+        Math.sin(ang) * sp,
+        0.42 + Math.random() * 0.26,
+        0.065 + Math.random() * 0.05,
+        8.0,
+        2.4,
+        hex,
+      );
+    }
+  }
+
   update(dt: number): void {
     if (!this.hasLive && !this.colorDirty) return;
     const d = Math.min(dt, 0.05);

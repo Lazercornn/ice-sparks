@@ -5,16 +5,16 @@ import type {
   LandingQuality,
   TricksConfig,
 } from '../../shared/types';
-import { clamp01 } from '../../shared/math';
+import { clamp, clamp01 } from '../../shared/math';
 import { DEFAULT_TRICKS } from '../../data/schema';
 
 /**
  * Чистая логика комбо: счётчик Очки × Множитель, Stale Trick Decay (1.0 → 0.7 → 0.45 → 0.25),
- * удержание таймера карвингом и Hockey Stop, авто-банкинг Sloppy (×0.7) без сгорания в ноль.
- * Не зависит от Three.js и React.
+ * множители коньков/декора/фонарей (+30%), световые арки (+1× и рефреш таймера),
+ * бонус зрителей (комбо ×4+), удержание таймера карвингом и авто-банкинг Sloppy (×0.7).
  */
 
-const MAX_HISTORY = 5;
+const MAX_HISTORY = 4;
 
 export interface ComboStepContext {
   airborne: boolean;
@@ -34,6 +34,9 @@ export class ComboSystem {
   timer = 0;
   onHold = false;
 
+  private timeoutSec: number;
+  private incomeMultiplier = 1.0;
+  private audienceBonusRatio = 0;
   private stepCount = 0;
   private seq = 0;
   private grindCarry = 0;
@@ -42,14 +45,26 @@ export class ComboSystem {
 
   constructor(config: TricksConfig = DEFAULT_TRICKS) {
     this.config = config;
+    this.timeoutSec = config.combo.timeoutSec;
+  }
+
+  /** Применяет прокачанный запас таймера комбо, множитель дохода (коньки × декор) и бонус зрителей. */
+  setEconomyModifiers(timeoutSec: number, incomeMultiplier: number, audienceBonusRatio: number): void {
+    this.timeoutSec = clamp(timeoutSec, 1.0, 12.0);
+    this.incomeMultiplier = Math.max(0.1, incomeMultiplier);
+    this.audienceBonusRatio = clamp(audienceBonusRatio, 0, 2.0);
+  }
+
+  get currentTimeoutSec(): number {
+    return this.timeoutSec;
+  }
+
+  get currentIncomeMultiplier(): number {
+    return this.incomeMultiplier;
   }
 
   get timerNorm(): number {
-    return this.active ? clamp01(this.timer / this.config.combo.timeoutSec) : 0;
-  }
-
-  get potentialSparks(): number {
-    return this.active ? Math.round(this.baseScore * this.multiplier) : 0;
+    return this.active ? clamp01(this.timer / this.timeoutSec) : 0;
   }
 
   get history(): readonly ComboTrickEntry[] {
@@ -69,13 +84,15 @@ export class ComboSystem {
   }
 
   /**
-   * Регистрирует выполненный трюк в текущем комбо с учётом Stale Trick Decay и качества приземления.
+   * Регистрирует выполненный трюк в текущем комбо с учётом Stale Trick Decay,
+   * качества приземления и пространственного бонуса круга света фонаря (zoneMult = 1.3).
    */
   registerTrick(
     trickId: string,
     label: string,
     rawBasePoints: number,
     quality: LandingQuality = 'none',
+    zoneMult = 1.0,
   ): ComboTrickPayload {
     const uses = this.trickUses.get(trickId) ?? 0;
     const decayTable = this.config.staleDecay;
@@ -89,13 +106,13 @@ export class ComboSystem {
           ? this.config.landingModifiers.cleanScoreMult
           : 1.0;
 
-    const points = Math.max(1, Math.round(rawBasePoints * staleFactor * qualityMult));
+    const points = Math.max(1, Math.round(rawBasePoints * staleFactor * qualityMult * this.incomeMultiplier * zoneMult));
 
     this.active = true;
     this.stepCount += 1;
     this.multiplier = this.stepCount;
     this.baseScore += points;
-    this.timer = this.config.combo.timeoutSec;
+    this.timer = this.timeoutSec;
 
     const entry: ComboTrickEntry = {
       seq: ++this.seq,
@@ -105,6 +122,37 @@ export class ComboSystem {
       isStale: uses > 0,
       staleFactor,
       quality,
+      inLightZone: zoneMult > 1.01,
+    };
+    this.historyList.push(entry);
+    if (this.historyList.length > MAX_HISTORY) this.historyList.shift();
+
+    return {
+      entry,
+      baseScore: this.baseScore,
+      multiplier: this.multiplier,
+      history: this.historyList.slice(),
+    };
+  }
+
+  /** Проезд сквозь световую арку: полностью обновляет таймер комбо и даёт +1× к множителю! */
+  passLightArch(archId: string, bonusBasePoints = 15, zoneMult = 1.0): ComboTrickPayload {
+    const points = Math.max(1, Math.round(bonusBasePoints * this.incomeMultiplier * zoneMult));
+    this.active = true;
+    this.stepCount += 1;
+    this.multiplier = this.stepCount;
+    this.baseScore += points;
+    this.timer = this.timeoutSec;
+
+    const entry: ComboTrickEntry = {
+      seq: ++this.seq,
+      trickId: `arch_${archId}`,
+      label: 'Арка +1×',
+      points,
+      isStale: false,
+      staleFactor: 1.0,
+      quality: 'perfect',
+      inLightZone: true,
     };
     this.historyList.push(entry);
     if (this.historyList.length > MAX_HISTORY) this.historyList.shift();
@@ -118,26 +166,23 @@ export class ComboSystem {
   }
 
   /** Непрерывное начисление очков за метры скольжения по перилам + заморозка таймера на 100%. */
-  addGrindDistance(meters: number): void {
+  addGrindDistance(meters: number, zoneMult = 1.0): void {
     if (meters <= 0) return;
     if (!this.active) {
       this.active = true;
       this.stepCount = 1;
       this.multiplier = 1;
     }
-    this.grindCarry += meters * this.config.baseScores.grindPerMeter;
+    this.grindCarry += meters * this.config.baseScores.grindPerMeter * this.incomeMultiplier * zoneMult;
     const whole = Math.floor(this.grindCarry);
     if (whole > 0) {
       this.baseScore += whole;
       this.grindCarry -= whole;
     }
-    this.timer = this.config.combo.timeoutSec;
+    this.timer = this.timeoutSec;
     this.onHold = true;
   }
 
-  /**
-   * Тик таймера комбо. Возвращает результат банкинга, если таймер истёк на льду, иначе null.
-   */
   step(dt: number, ctx: ComboStepContext): ComboBankedPayload | null {
     if (!this.active) {
       this.onHold = false;
@@ -146,7 +191,7 @@ export class ComboSystem {
 
     const cb = this.config.combo;
     if (ctx.grinding) {
-      this.timer = cb.timeoutSec;
+      this.timer = this.timeoutSec;
       this.onHold = true;
       return null;
     }
@@ -155,7 +200,6 @@ export class ComboSystem {
       return null;
     }
 
-    // Связующий «клей» на земле: глубокий карвинг и Hockey Stop замедляют истечение таймера.
     let drainRate = 1.0;
     this.onHold = false;
     if (ctx.braking && ctx.speed > 1.2) {
@@ -173,10 +217,6 @@ export class ComboSystem {
     return null;
   }
 
-  /**
-   * Авто-банкинг при кривом приземлении (Sloppy): комбо не сгорает в ноль,
-   * а фиксируется с коэффициентом sloppyBankMult (0.7).
-   */
   bankSloppy(): ComboBankedPayload | null {
     if (!this.active || this.baseScore <= 0) {
       this.reset();
@@ -185,7 +225,6 @@ export class ComboSystem {
     return this.bankNow('sloppy');
   }
 
-  /** Принудительная чистая фиксация текущего комбо. */
   bankClean(): ComboBankedPayload | null {
     if (!this.active || this.baseScore <= 0) {
       this.reset();
@@ -198,8 +237,14 @@ export class ComboSystem {
     const mod = reason === 'sloppy' ? this.config.landingModifiers.sloppyBankMult : 1.0;
     const baseScore = this.baseScore;
     const multiplier = this.multiplier;
-    const sparks = Math.max(1, Math.round(baseScore * multiplier * mod));
+    const rawSparks = Math.max(1, Math.round(baseScore * multiplier * mod));
+    const audienceBonus =
+      reason === 'clean' && multiplier >= 4 && this.audienceBonusRatio > 0
+        ? Math.round(rawSparks * this.audienceBonusRatio)
+        : 0;
+    const sparks = rawSparks + audienceBonus;
+    const incomeMultiplier = this.incomeMultiplier;
     this.reset();
-    return { sparks, baseScore, multiplier, reason };
+    return { sparks, baseScore, multiplier, incomeMultiplier, audienceBonus, reason };
   }
 }

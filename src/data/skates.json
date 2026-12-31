@@ -1,0 +1,70 @@
+{
+  "skates": [
+    {
+      "id": "yard",
+      "tier": 1,
+      "name": "Дворовые",
+      "description": "Надёжные классические коньки с чистым снежным следом",
+      "cost": 0,
+      "multiplier": 1.0,
+      "trailColor": "#E8F4FA",
+      "bladeColor": "#CFD8E6",
+      "trailOpacity": 0.72
+    },
+    {
+      "id": "hockey",
+      "tier": 2,
+      "name": "Хоккейные",
+      "description": "Жёсткий ботинок и морозно-голубой след на виражах",
+      "cost": 250,
+      "multiplier": 1.8,
+      "trailColor": "#7FE5FF",
+      "bladeColor": "#7FE5FF",
+      "trailOpacity": 0.84
+    },
+    {
+      "id": "figure",
+      "tier": 3,
+      "name": "Фигурные",
+      "description": "Изящная заточка с тёплым золотистым шлейфом искр",
+      "cost": 1200,
+      "multiplier": 3.5,
+      "trailColor": "#FFD166",
+      "bladeColor": "#FFD166",
+      "trailOpacity": 0.92
+    },
+    {
+      "id": "neon",
+      "tier": 4,
+      "name": "Неоновые",
+      "description": "Светящиеся бирюзовые лезвия для вечернего катка",
+      "cost": 5500,
+      "multiplier": 7.0,
+      "trailColor": "#00F5D4",
+      "bladeColor": "#00F5D4",
+      "trailOpacity": 1.0
+    },
+    {
+      "id": "plasma",
+      "tier": 5,
+      "name": "Плазменные",
+      "description": "Горячий малиновый след, прожигающий сумерки",
+      "cost": 24000,
+      "multiplier": 14.0,
+      "trailColor": "#FF4D94",
+      "bladeColor": "#FF4D94",
+      "trailOpacity": 1.08
+    },
+    {
+      "id": "crystal",
+      "tier": 6,
+      "name": "Кристальные",
+      "description": "Фестивальные лезвия из чистого северного льда",
+      "cost": 95000,
+      "multiplier": 28.0,
+      "trailColor": "#A5F3FC",
+      "bladeColor": "#E0F2FE",
+      "trailOpacity": 1.18
+    }
+  ]
+}

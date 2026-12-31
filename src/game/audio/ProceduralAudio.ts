@@ -311,6 +311,28 @@ export class ProceduralAudio {
     }
   }
 
+  /** Мягкий перезвон при сборе стартовой Искры или покупке улучшения/объекта. */
+  playPurchaseChime(major = false): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running' || !this.master) return;
+    const now = ctx.currentTime;
+    const notes = major ? [659.25, 783.99, 1046.5, 1318.51] : [783.99, 1046.5];
+    for (let i = 0; i < notes.length; i++) {
+      const f = notes[i] ?? 783.99;
+      const t0 = now + i * 0.045;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t0);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.11, t0 + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.22);
+      osc.connect(g).connect(this.master);
+      osc.start(t0);
+      osc.stop(t0 + 0.23);
+    }
+  }
+
   playWall(impact: number): void {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running' || !this.master || !this.noiseBuffer) return;

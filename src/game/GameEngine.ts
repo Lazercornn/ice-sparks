@@ -1,10 +1,21 @@
 import * as THREE from 'three';
 import type { ComboTickPayload, DebugStats, GameEvents, LandingQuality } from '../shared/types';
-import { clamp01, lerp } from '../shared/math';
+import { clamp01 } from '../shared/math';
 import type { EventBus } from '../core/EventBus';
 import { GameLoop } from '../core/GameLoop';
 import { InputManager, KeyboardSource } from '../core/InputManager';
 import { DEFAULT_RINKS, DEFAULT_TRICKS } from '../data/schema';
+import {
+  calcAudienceComboBonus,
+  calcGlobalIncomeMultiplier,
+  calcPassiveIncomePerSec,
+  calcRinkProgress,
+  getComboTimeoutSec,
+  getSkateSpec,
+  getUpgradeMultiplier,
+  getUpgradeSpec,
+} from '../economy/EconomyFormulas';
+import { useGameStore } from '../economy/useGameStore';
 import { SkaterPhysics, type SkaterTransform } from './physics/SkaterPhysics';
 import { TrickDetector } from './tricks/TrickDetector';
 import { ComboSystem, type ComboStepContext } from './tricks/ComboSystem';
@@ -14,6 +25,7 @@ import { SkaterMesh, type SkaterVisualInput } from './entities/SkaterMesh';
 import { LandingRing } from './vfx/LandingRing';
 import { IceTrailSystem } from './vfx/IceTrailSystem';
 import { ParticlePool } from './vfx/ParticlePool';
+import { AtmosphereController } from './vfx/AtmosphereController';
 import { CameraController } from './camera/CameraController';
 import { ProceduralAudio } from './audio/ProceduralAudio';
 
@@ -22,7 +34,7 @@ const START_Z = 8.5;
 const STATS_INTERVAL = 0.25;
 
 /**
- * Фасад движка: жизненный цикл WebGLRenderer, сцены, цикла и подсистем.
+ * Фасад движка: жизненный цикл WebGLRenderer, сцены, цикла, атмосферы и живого катка.
  * mount()/destroy() идемпотентны — переживают двойной mount React StrictMode.
  */
 export class GameEngine {
@@ -30,9 +42,13 @@ export class GameEngine {
   private container: HTMLElement | null = null;
   private renderer: THREE.WebGLRenderer | null = null;
   private scene: THREE.Scene | null = null;
+  private fog: THREE.Fog | null = null;
+  private hemiLight: THREE.HemisphereLight | null = null;
+  private dirLight: THREE.DirectionalLight | null = null;
   private cameraCtl: CameraController | null = null;
   private world: PondWorld | null = null;
   private objects: WorldObjectManager | null = null;
+  private atmosphere = new AtmosphereController();
   private particles: ParticlePool | null = null;
   private skaterMesh: SkaterMesh | null = null;
   private ring: LandingRing | null = null;
@@ -48,13 +64,14 @@ export class GameEngine {
   private readonly keyboard = new KeyboardSource(typeof window !== 'undefined' ? window : null);
   private readonly audio = new ProceduralAudio();
 
-  private readonly interp: SkaterTransform = { x: 0, y: 0, z: 0, heading: 0 };
+  private readonly interp: SkaterTransform = { x: 0, y: 0, z: 0, heading: 0, spinOffset: 0 };
   private readonly visual: SkaterVisualInput = {
     x: 0,
     y: 0,
     z: 0,
     heading: 0,
     spinOffset: 0,
+    spinVel: 0,
     vx: 0,
     vz: 0,
     vy: 0,
@@ -78,6 +95,8 @@ export class GameEngine {
     multiplier: 1,
     timerNorm: 0,
     onHold: false,
+    inLightZone: false,
+    incomeMultiplier: 1,
   };
   private readonly stats: DebugStats = {
     fps: 0,
@@ -93,11 +112,16 @@ export class GameEngine {
     jumpBufferMs: 0,
     carve: 0,
     comboMult: 1,
+    rinkProgress: 0,
     hitboxes: false,
     audio: 'locked',
   };
 
   private time = 0;
+  private passiveTimer = 0;
+  private passivePerSec = 0;
+  private rinkProgress = 0;
+  private currentZoneMult = 1.0;
   private statsTimer = 0;
   private statsFrames = 0;
   private statsAccum = 0;
@@ -130,13 +154,17 @@ export class GameEngine {
     this.renderer = renderer;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.Fog('#c9cbe6', 40, 140);
+    const fog = new THREE.Fog('#C7D5E2', 40, 140);
+    scene.fog = fog;
     this.scene = scene;
+    this.fog = fog;
 
-    // Свет: 1 Hemisphere + 1 Directional (бюджет освещения строго по AGENT_RULES §2.7).
-    const hemi = new THREE.HemisphereLight('#cfe0ff', '#f2e6ff', 1.35);
+    // Строгий бюджет освещения: 1 HemisphereLight + 1 DirectionalLight (0 PointLight).
+    const hemi = new THREE.HemisphereLight('#D8E4EE', '#B9C7D4', 1.25);
     scene.add(hemi);
-    const sun = new THREE.DirectionalLight('#ffe6cf', 2.0);
+    this.hemiLight = hemi;
+
+    const sun = new THREE.DirectionalLight('#E6EEF5', 1.55);
     sun.position.set(-18, 26, 14);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
@@ -151,6 +179,7 @@ export class GameEngine {
     sun.shadow.normalBias = 0.02;
     scene.add(sun);
     scene.add(sun.target);
+    this.dirLight = sun;
 
     const rink = DEFAULT_RINKS.rinks[0]!;
     this.world = new PondWorld(rink.pondRadiusX, rink.pondRadiusZ);
@@ -158,7 +187,6 @@ export class GameEngine {
 
     this.objects = new WorldObjectManager(rink, DEFAULT_TRICKS.grind.magnetRadius);
     scene.add(this.objects.group);
-    this.physics.setWorldObjects(this.objects.ramps, this.objects.rails);
 
     this.trails = new IceTrailSystem();
     scene.add(this.trails.group);
@@ -172,6 +200,7 @@ export class GameEngine {
     const aspect = (container.clientWidth || 1) / (container.clientHeight || 1);
     this.cameraCtl = new CameraController(aspect);
 
+    this.applyFullProgressionFromStore(true);
     this.resetSkater();
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -180,10 +209,41 @@ export class GameEngine {
     this.keyboard.attach();
     window.addEventListener('keydown', this.onUserGesture);
     window.addEventListener('pointerdown', this.onUserGesture);
+
     this.unsubscribers.push(
       this.bus.on('debug:resetSkater', () => this.resetSkater()),
       this.bus.on('debug:toggleHitboxes', () => {
         this.objects?.toggleHitboxes();
+      }),
+      this.bus.on('progression:statsChanged', () => {
+        this.syncEconomyModifiers();
+        this.audio.playPurchaseChime(false);
+      }),
+      this.bus.on('progression:skateChanged', () => {
+        this.syncEconomyModifiers();
+        this.syncSkateVisuals();
+        this.audio.playPurchaseChime(true);
+        this.particles?.emitSpawnPop(this.physics.x, this.physics.y + 0.5, this.physics.z, 22);
+      }),
+      this.bus.on('progression:slotPurchased', ({ slotId, animate }) => {
+        const slot = this.objects?.unlockSlot(slotId, animate) ?? null;
+        if (this.objects) {
+          this.physics.setWorldObjects(this.objects.activeRamps, this.objects.activeRails);
+        }
+        this.syncEconomyModifiers();
+        this.atmosphere.setTargetProgress(this.rinkProgress, false);
+        this.audio.playPurchaseChime(true);
+        if (slot) {
+          this.particles?.emitSpawnPop(slot.focus.x, slot.focus.y, slot.focus.z, 36);
+          // Если игрок не держит клавишу движения прямо сейчас — мягко показываем новый объект (1.2 с).
+          if (!this.input.hasActivity) {
+            this.cameraCtl?.startShowcase(slot.focus.x, slot.focus.z, 1.2);
+          }
+        }
+      }),
+      this.bus.on('progression:reset', () => {
+        this.applyFullProgressionFromStore(true);
+        this.resetSkater();
       }),
     );
 
@@ -219,6 +279,9 @@ export class GameEngine {
     this.skaterMesh = null;
     this.ring = null;
     this.trails = null;
+    this.fog = null;
+    this.hemiLight = null;
+    this.dirLight = null;
     this.scene?.clear();
     this.scene = null;
     this.cameraCtl = null;
@@ -233,13 +296,49 @@ export class GameEngine {
 
   // ---------------------------------------------------------------------------
 
+  private applyFullProgressionFromStore(immediateAtmosphere: boolean): void {
+    const s = useGameStore.getState();
+    this.objects?.syncFromSave(s.unlockedSlots, s.collectedOrbs);
+    if (this.objects) {
+      this.physics.setWorldObjects(this.objects.activeRamps, this.objects.activeRails);
+    }
+    this.syncEconomyModifiers();
+    this.syncSkateVisuals();
+    this.atmosphere.setTargetProgress(this.rinkProgress, immediateAtmosphere);
+  }
+
+  private syncEconomyModifiers(): void {
+    const s = useGameStore.getState();
+    const speedScale = getUpgradeMultiplier(getUpgradeSpec('speed'), s.upgradeLevels.speed);
+    const jumpScale = getUpgradeMultiplier(getUpgradeSpec('jump'), s.upgradeLevels.jump);
+    const spinScale = getUpgradeMultiplier(getUpgradeSpec('spin'), s.upgradeLevels.spin);
+    const comboSec = getComboTimeoutSec(s.upgradeLevels.comboTimer);
+
+    this.physics.setStatScales(speedScale, jumpScale, spinScale);
+    this.tricks.setSpinRateScale(spinScale);
+
+    const incomeMult = calcGlobalIncomeMultiplier(s.equippedSkateId, s.unlockedSlots);
+    const audienceBonus = calcAudienceComboBonus(s.unlockedSlots);
+    this.combo.setEconomyModifiers(comboSec, incomeMult, audienceBonus);
+
+    this.passivePerSec = calcPassiveIncomePerSec(s.equippedSkateId, s.unlockedSlots);
+    this.rinkProgress = calcRinkProgress(s.unlockedSlots);
+  }
+
+  private syncSkateVisuals(): void {
+    const s = useGameStore.getState();
+    const skate = getSkateSpec(s.equippedSkateId);
+    this.trails?.setStyle(skate.trailColor, skate.trailOpacity);
+    this.skaterMesh?.setBladeStyle(skate.bladeColor, skate.tier);
+  }
+
   private resetSkater(): void {
     this.physics.reset(START_X, START_Z, Math.PI);
     this.tricks.reset();
     this.combo.reset();
     this.particles?.clear();
     this.physics.interpolate(1, this.interp);
-    this.fillVisual(1);
+    this.fillVisual();
     this.skaterMesh?.update(this.visual, 0);
     this.skaterMesh?.snapScarf();
     this.cameraCtl?.snap(START_X, START_Z);
@@ -265,7 +364,7 @@ export class GameEngine {
   };
 
   private awardTrick(trickId: string, label: string, rawPoints: number, quality: LandingQuality = 'none'): void {
-    const payload = this.combo.registerTrick(trickId, label, rawPoints, quality);
+    const payload = this.combo.registerTrick(trickId, label, rawPoints, quality, this.currentZoneMult);
     this.audio.playComboNote(payload.multiplier, payload.entry.isStale);
     this.bus.emit('combo:trick', payload);
   }
@@ -280,7 +379,7 @@ export class GameEngine {
   }
 
   private resolveAirSpinOnContact(isGrindCapture: boolean): LandingQuality {
-    const report = this.tricks.finishAir();
+    const report = this.tricks.finishAirFromPhysics(this.physics);
     if (!report.hasSpin) return 'none';
 
     const mod = DEFAULT_TRICKS.landingModifiers;
@@ -297,7 +396,6 @@ export class GameEngine {
       return 'sloppy';
     }
 
-    // При захвате перил прощаем лёгкий недокрут как Clean, а точный угол награждаем Perfect.
     const effectiveQuality: LandingQuality =
       report.quality === 'sloppy' && isGrindCapture ? 'clean' : report.quality;
 
@@ -316,10 +414,36 @@ export class GameEngine {
 
   private fixedUpdate(dt: number): void {
     const cmd = this.input.sample();
+    // Любое нажатие клавиши движения мгновенно прерывает Build Showcase камеру!
+    if (this.input.hasActivity && this.cameraCtl?.isShowcasing) {
+      this.cameraCtl.cancelShowcase();
+    }
+
     const p = this.physics;
     const bs = DEFAULT_TRICKS.baseScores;
     const r = p.step(cmd, dt);
-    const t = p.tuning;
+    const maxSp = p.effectiveMaxSpeed;
+    this.tricks.tickCooldowns(dt);
+
+    this.currentZoneMult = this.objects?.getLanternMultiplierAt(p.x, p.z) ?? 1.0;
+
+    // Сбор стартовой онбординг-дуги из 6 Искр.
+    const pickedOrb = this.objects?.checkOrbPickup(p.x, p.z);
+    if (pickedOrb) {
+      this.audio.playPurchaseChime(false);
+      this.particles?.emitSpawnPop(pickedOrb.x, 0.4, pickedOrb.z, 16);
+      this.bus.emit('orb:collected', { orbId: pickedOrb.id, sparks: pickedOrb.sparks });
+    }
+
+    // Проезд сквозь световую арку: рефреш таймера комбо + +1×!
+    const passedArch = this.objects?.checkArchPass(p.prevX, p.prevZ, p.x, p.z, dt);
+    if (passedArch) {
+      const payload = this.combo.passLightArch(passedArch.id, 15, this.currentZoneMult);
+      this.audio.playComboNote(payload.multiplier, false);
+      this.particles?.emitSpawnPop(passedArch.x, 1.4, passedArch.z, 22);
+      this.bus.emit('combo:trick', payload);
+      this.bus.emit('arch:passed', { archId: passedArch.id, multiplier: payload.multiplier });
+    }
 
     if (r.rampLaunched) {
       this.tricks.beginAir();
@@ -348,16 +472,11 @@ export class GameEngine {
     }
 
     if (p.state === 'grinding') {
-      if (r.grindDistance > 0) this.combo.addGrindDistance(r.grindDistance);
-      this.tricks.relaxGroundSpin(dt);
+      if (r.grindDistance > 0) this.combo.addGrindDistance(r.grindDistance, this.currentZoneMult);
       const sp = p.speed;
       if (sp > 0.5) {
-        this.particles?.emitGrindSparks(p.x, p.y, p.z, p.vx / sp, p.vz / sp, clamp01(sp / t.maxSpeed));
+        this.particles?.emitGrindSparks(p.x, p.y, p.z, p.vx / sp, p.vz / sp, clamp01(sp / maxSp));
       }
-    } else if (p.state === 'airborne') {
-      this.tricks.stepAir(cmd.moveX, dt);
-    } else {
-      this.tricks.relaxGroundSpin(dt);
     }
 
     if (r.landed) {
@@ -369,7 +488,7 @@ export class GameEngine {
     }
 
     if (r.brakeStarted) {
-      if (r.brakeStartSpeed > 3) this.audio.playBrakeBurst(r.brakeStartSpeed, t.maxSpeed);
+      if (r.brakeStartSpeed > 3) this.audio.playBrakeBurst(r.brakeStartSpeed, maxSp);
       if (this.tricks.checkHockeyStopTrick(r.brakeStartSpeed)) {
         this.awardTrick('hockey_stop', 'Снежный веер', bs.hockeyStop);
       }
@@ -379,10 +498,10 @@ export class GameEngine {
 
     if (p.state === 'braking' && p.speed > 1.8) {
       const sp = p.speed;
-      this.particles?.emitIceSpray(p.x, p.y, p.z, p.vx / sp, p.vz / sp, clamp01(sp / t.maxSpeed));
+      this.particles?.emitIceSpray(p.x, p.y, p.z, p.vx / sp, p.vz / sp, clamp01(sp / maxSp));
     }
 
-    if (this.tricks.stepCarveGlue(p.carve, p.speed, t.carveMinSpeed, p.state === 'grounded' && p.y < 0.05, dt)) {
+    if (this.tricks.stepCarveGlue(p.carve, p.speed, p.tuning.carveMinSpeed, p.state === 'grounded' && p.y < 0.05, dt)) {
       this.awardTrick('carve_arc', 'Глубокая дуга', bs.carveArc);
     }
 
@@ -391,7 +510,7 @@ export class GameEngine {
       this.bus.emit('skater:wall', { impact: r.wallImpact });
     }
 
-    // Обновление таймера комбо и чистый банкинг по завершении связки.
+    // Таймер комбо и чистый банкинг (+ реакция зрителей на ×4+).
     this.comboCtx.airborne = p.state === 'airborne';
     this.comboCtx.grinding = p.state === 'grinding';
     this.comboCtx.braking = p.state === 'braking';
@@ -399,12 +518,22 @@ export class GameEngine {
     this.comboCtx.speed = p.speed;
     const banked = this.combo.step(dt, this.comboCtx);
     if (banked) {
+      if (banked.audienceBonus > 0) this.objects?.triggerAudienceCheer();
       this.audio.playComboBank(banked.multiplier, false);
       this.bus.emit('combo:banked', banked);
     }
     if (this.combo.active || this.wasComboActive) {
       this.emitComboTick();
       this.wasComboActive = this.combo.active;
+    }
+
+    // Дискретный тик пассивного дохода ровно раз в 1.0 с (AGENT_RULES §2.3).
+    this.passiveTimer += dt;
+    if (this.passiveTimer >= 1.0) {
+      this.passiveTimer -= 1.0;
+      if (this.passivePerSec > 0) {
+        useGameStore.getState().addSparks(this.passivePerSec);
+      }
     }
 
     this.input.tick(dt);
@@ -417,17 +546,20 @@ export class GameEngine {
     m.multiplier = this.combo.multiplier;
     m.timerNorm = this.combo.timerNorm;
     m.onHold = this.combo.onHold;
+    m.inLightZone = this.currentZoneMult > 1.01;
+    m.incomeMultiplier = this.combo.currentIncomeMultiplier * this.currentZoneMult;
     this.bus.emit('combo:tick', m);
   }
 
-  private fillVisual(alpha: number): void {
+  private fillVisual(): void {
     const p = this.physics;
     const v = this.visual;
     v.x = this.interp.x;
     v.y = this.interp.y;
     v.z = this.interp.z;
     v.heading = this.interp.heading;
-    v.spinOffset = lerp(this.tricks.prevSpinOffset, this.tricks.spinOffset, alpha);
+    v.spinOffset = this.interp.spinOffset;
+    v.spinVel = p.spinVel;
     v.vx = p.vx;
     v.vz = p.vz;
     v.vy = p.vy;
@@ -446,7 +578,7 @@ export class GameEngine {
     this.time += frameDt;
     const p = this.physics;
     p.interpolate(alpha, this.interp);
-    this.fillVisual(alpha);
+    this.fillVisual();
     const v = this.visual;
 
     this.skaterMesh?.update(v, frameDt);
@@ -455,12 +587,26 @@ export class GameEngine {
     const onPureIce = (p.state === 'grounded' || p.state === 'braking') && v.y < 0.03;
     this.trails?.update(v.x, v.z, v.heading, v.vx, v.vz, onPureIce, p.state === 'braking', this.time);
     this.particles?.update(frameDt);
-    this.objects?.update(this.time);
-    camCtl.update(frameDt, v.x, v.y, v.z, v.vx, v.vz, p.tuning.maxSpeed, p.state === 'grinding');
+    this.objects?.update(frameDt, this.time);
+
+    if (this.world && this.fog && this.dirLight && this.hemiLight) {
+      this.atmosphere.update(
+        frameDt,
+        this.time,
+        this.world.skyUniforms,
+        this.fog,
+        this.dirLight,
+        this.hemiLight,
+        this.world.iceMaterial,
+        (col, em, glow) => this.objects?.applyWarmLights(col, em, glow),
+      );
+    }
+
+    camCtl.update(frameDt, v.x, v.y, v.z, v.vx, v.vz, p.effectiveMaxSpeed, p.state === 'grinding');
     this.world?.update(frameDt, v.x, v.z);
     this.audio.update(
       v.speed,
-      p.tuning.maxSpeed,
+      p.effectiveMaxSpeed,
       p.carve,
       p.state === 'airborne',
       p.state === 'braking',
@@ -491,6 +637,7 @@ export class GameEngine {
     s.jumpBufferMs = this.input.jumpBuffer.remainingSec * 1000;
     s.carve = p.carve;
     s.comboMult = this.combo.active ? this.combo.multiplier : 1;
+    s.rinkProgress = Math.round(this.rinkProgress * 100);
     s.hitboxes = this.objects?.hitboxesVisible ?? false;
     s.audio = this.audio.isMuted ? 'muted' : this.audio.status;
     this.bus.emit('debug:stats', s);

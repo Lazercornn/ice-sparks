@@ -6,11 +6,11 @@ import { RampCollider } from './RampCollider';
 
 /**
  * Чистая 2.5D-физика фигуриста (без Three.js) — шагает строго с фиксированным dt.
- *
- * Система координат: плоскость льда XZ, Y — вверх.
- * heading — угол коньков: forward = (sin h, cos h), right = (cos h, -sin h).
- * Ввод: moveX → +X, moveY (вверх по экрану) → -Z (камера смотрит на север, -Z).
+ * Включает: анизотропное трение, Carving Boost, Hockey Stop, трамплины с мягким боковым соскальзыванием,
+ * гринд-магнит по сплайнам и быстрое воздушное вращение вокруг оси Y с мягким Landing Angle Assist.
  */
+
+const DEG2RAD = Math.PI / 180;
 
 export interface StepResult {
   jumped: boolean;
@@ -36,11 +36,21 @@ export interface SkaterTransform {
   y: number;
   z: number;
   heading: number;
+  spinOffset: number;
 }
 
 export class SkaterPhysics {
   readonly tuning: SkaterTuning;
   readonly grindConfig: TricksConfig['grind'];
+
+  // Масштабы характеристик от прокачки (Навыки).
+  private speedScale = 1.0;
+  private jumpHeightScale = 1.0;
+  private spinRateScale = 1.0;
+
+  private readonly baseSpinRateRad: number;
+  private readonly assistWindowRad: number;
+  private readonly assistRateRad: number;
 
   x = 0;
   y = 0;
@@ -54,6 +64,14 @@ export class SkaterPhysics {
   prevY = 0;
   prevZ = 0;
   prevHeading = Math.PI;
+
+  /** Текущий угол воздушного вращения корпуса вокруг оси Y относительно heading (рад). */
+  spinOffset = 0;
+  prevSpinOffset = 0;
+  /** Полный накрученный за текущий прыжок угол (рад, со знаком). */
+  totalSpinRad = 0;
+  /** Текущая угловая скорость вращения в воздухе (рад/с). */
+  spinVel = 0;
 
   state: SkaterState = 'grounded';
   /** Оставшееся окно Coyote Time (с). */
@@ -127,14 +145,27 @@ export class SkaterPhysics {
     grindDistance: 0,
   };
 
-  // Нормализованное направление ввода текущего тика (без аллокаций).
   private inDirX = 0;
   private inDirZ = 0;
   private inMag = 0;
 
-  constructor(tuning: SkaterTuning = DEFAULT_TUNING, grindConfig: TricksConfig['grind'] = DEFAULT_TRICKS.grind) {
+  constructor(tuning: SkaterTuning = DEFAULT_TUNING, tricksConfig: TricksConfig = DEFAULT_TRICKS) {
     this.tuning = tuning;
-    this.grindConfig = grindConfig;
+    this.grindConfig = tricksConfig.grind;
+    this.baseSpinRateRad = tricksConfig.spinRateDegPerSec * DEG2RAD;
+    this.assistWindowRad = tricksConfig.landingAssistDeg * DEG2RAD;
+    this.assistRateRad = tricksConfig.landingAssistRateDegPerSec * DEG2RAD;
+  }
+
+  /** Применяет множители прокачки навыков (Скорость, Высота прыжка, Скорость вращения). */
+  setStatScales(speedScale: number, jumpHeightScale: number, spinRateScale: number): void {
+    this.speedScale = clamp(speedScale, 0.5, 2.5);
+    this.jumpHeightScale = clamp(jumpHeightScale, 0.5, 2.5);
+    this.spinRateScale = clamp(spinRateScale, 0.5, 3.0);
+  }
+
+  get effectiveMaxSpeed(): number {
+    return this.tuning.maxSpeed * this.speedScale;
   }
 
   setWorldObjects(ramps: readonly RampCollider[], rails: readonly GrindSpline[]): void {
@@ -156,11 +187,19 @@ export class SkaterPhysics {
     return this.activeRailIndex >= 0 ? (this.rails[this.activeRailIndex] ?? null) : null;
   }
 
+  /** Суммарный визуальный угол поворота фигуриста вокруг оси Y (курс + вращение в воздухе). */
+  get visualYaw(): number {
+    return this.heading + this.spinOffset;
+  }
+
   reset(x = 0, z = 0, heading = Math.PI): void {
     this.x = this.prevX = x;
     this.y = this.prevY = 0;
     this.z = this.prevZ = z;
     this.heading = this.prevHeading = heading;
+    this.spinOffset = this.prevSpinOffset = 0;
+    this.totalSpinRad = 0;
+    this.spinVel = 0;
     this.vx = this.vy = this.vz = 0;
     this.state = 'grounded';
     this.coyoteTimer = 0;
@@ -178,7 +217,7 @@ export class SkaterPhysics {
     this.railCooldowns.fill(0);
   }
 
-  /** Отрыв от льда без прыжка (трамплин, край перил). Coyote Time сохраняется. */
+  /** Отрыв ото льда без прыжка (трамплин, край перил). Coyote Time сохраняется. */
   launch(vy: number): void {
     if (this.state === 'braking') this.state = 'grounded';
     this.state = 'airborne';
@@ -188,12 +227,31 @@ export class SkaterPhysics {
     this.y = Math.max(this.y, 0.001);
     this.airTime = 0;
     this.jumpCutEnabled = false;
+    this.beginAirSpin();
+  }
+
+  /** Сбрасывает счётчик воздушного вращения в начале нового прыжка/вылета. */
+  beginAirSpin(): void {
+    this.spinOffset = 0;
+    this.prevSpinOffset = 0;
+    this.totalSpinRad = 0;
+    this.spinVel = 0;
+  }
+
+  /** После оценки приземления оставляет только малый остаток угла для мягкой доводки на льду. */
+  settleAirSpinAfterContact(): void {
+    const nearestMultiple = Math.round(this.spinOffset / Math.PI);
+    const residual = this.spinOffset - nearestMultiple * Math.PI;
+    this.spinOffset = residual;
+    this.prevSpinOffset = residual;
+    this.totalSpinRad = 0;
+    this.spinVel = 0;
   }
 
   /** Буст скорости (+15%) при идеальном приземлении после вращения. */
   applyPerfectLanding(boostMult: number): void {
     const sp = Math.hypot(this.vx, this.vz);
-    const cap = this.tuning.maxSpeed * 1.24;
+    const cap = this.effectiveMaxSpeed * 1.24;
     if (sp > 0.4) {
       const target = Math.min(cap, Math.max(sp * boostMult, sp + 1.1));
       const k = target / sp;
@@ -235,6 +293,7 @@ export class SkaterPhysics {
     this.prevY = this.y;
     this.prevZ = this.z;
     this.prevHeading = this.heading;
+    this.prevSpinOffset = this.spinOffset;
 
     for (let i = 0; i < this.railCooldowns.length; i++) {
       const cd = this.railCooldowns[i] ?? 0;
@@ -242,7 +301,6 @@ export class SkaterPhysics {
     }
     if (this.wobbleTimer > 0) this.wobbleTimer = Math.max(0, this.wobbleTimer - dt);
 
-    // Ввод → мировая плоскость.
     const ix = cmd.moveX;
     const iz = -cmd.moveY;
     const im = Math.min(1, Math.hypot(ix, iz));
@@ -260,12 +318,12 @@ export class SkaterPhysics {
 
     if (this.state === 'grinding') {
       this.stepGrind(cmd, dt);
+      this.relaxSpinOnSurface(dt);
     } else if (this.state === 'airborne') {
       this.x += this.vx * dt;
       this.z += this.vz * dt;
       this.stepAir(cmd, dt);
       if (this.state === 'airborne') this.tryCaptureRail();
-      // Jump Buffer: прыжок исполняется в тот же тик, когда коньки коснулись льда.
       if (r.landed) this.tryJump(cmd);
     } else {
       this.updateBrakeState(cmd);
@@ -273,6 +331,7 @@ export class SkaterPhysics {
       else this.stepGround(dt);
       this.coyoteTimer = t.coyoteTime;
       this.timeSinceLand += dt;
+      this.relaxSpinOnSurface(dt);
 
       this.x += this.vx * dt;
       this.z += this.vz * dt;
@@ -281,7 +340,6 @@ export class SkaterPhysics {
 
     this.constrainToArena();
 
-    // Наклон корпуса от бокового ускорения или баланса на перилах.
     this.turnRate = angleDelta(this.prevHeading, this.heading) / dt;
     const speed = this.speed;
     let leanTarget = 0;
@@ -304,13 +362,26 @@ export class SkaterPhysics {
     out.y = lerp(this.prevY, this.y, alpha);
     out.z = lerp(this.prevZ, this.z, alpha);
     out.heading = lerpAngle(this.prevHeading, this.heading, alpha);
+    out.spinOffset = lerp(this.prevSpinOffset, this.spinOffset, alpha);
     return out;
   }
 
   // ---------------------------------------------------------------------------
 
+  private relaxSpinOnSurface(dt: number): void {
+    this.spinVel = 0;
+    if (Math.abs(this.spinOffset) > 1e-4) {
+      this.spinOffset = damp(this.spinOffset, 0, 16, dt);
+    } else {
+      this.spinOffset = 0;
+    }
+  }
+
   private tryJump(cmd: MoveCommand): void {
     if (!cmd.jump || this.result.jumped) return;
+    const jumpVelScale = Math.sqrt(this.jumpHeightScale);
+    const baseJumpVy = this.tuning.jumpVelocity * jumpVelScale;
+
     if (this.state === 'grinding') {
       const idx = this.activeRailIndex;
       if (idx >= 0 && idx < this.railCooldowns.length) {
@@ -319,10 +390,11 @@ export class SkaterPhysics {
       this.activeRailIndex = -1;
       this.snapTimer = 0;
       this.state = 'airborne';
-      this.vy = this.tuning.jumpVelocity * 1.04;
+      this.vy = baseJumpVy * 1.04;
       this.coyoteTimer = 0;
       this.airTime = 0;
       this.jumpCutEnabled = true;
+      this.beginAirSpin();
       this.result.jumped = true;
       this.result.grindEnded = true;
       this.result.railJumped = true;
@@ -340,18 +412,21 @@ export class SkaterPhysics {
         const h = ramp.deckHeightAt(this.x, this.z);
         if (h >= 0) {
           const vAlong = this.vx * ramp.fx + this.vz * ramp.fz;
-          if (vAlong > 1.5) bonusVy = Math.max(bonusVy, ramp.kickVy * 0.35 * clamp01(h / ramp.height));
+          if (vAlong > 1.5) {
+            bonusVy = Math.max(bonusVy, ramp.kickVy * jumpVelScale * 0.35 * clamp01(h / ramp.height));
+          }
         }
       }
     }
 
     this.state = 'airborne';
     this.onRampDeck = false;
-    this.vy = this.tuning.jumpVelocity + bonusVy;
+    this.vy = baseJumpVy + bonusVy;
     this.y = Math.max(this.y, 0);
     this.coyoteTimer = 0;
     this.airTime = 0;
     this.jumpCutEnabled = true;
+    this.beginAirSpin();
     this.result.jumped = true;
   }
 
@@ -366,7 +441,6 @@ export class SkaterPhysics {
     let bestY = 0;
     let bestZ = 0;
     let bestTx = 0;
-    let bestTy = 0;
     let bestTz = 1;
 
     for (let i = 0; i < this.rails.length; i++) {
@@ -381,7 +455,6 @@ export class SkaterPhysics {
           bestY = this.scratchHit.y;
           bestZ = this.scratchHit.z;
           bestTx = this.scratchHit.tx;
-          bestTy = this.scratchHit.ty;
           bestTz = this.scratchHit.tz;
         }
       }
@@ -390,14 +463,12 @@ export class SkaterPhysics {
     if (bestIdx < 0) return false;
     const rail = this.rails[bestIdx]!;
 
-    // Автоматически выбираем направление скольжения по вектору скорости (или коньков).
     const horizSpeed = Math.hypot(this.vx, this.vz);
     const refX = horizSpeed > 0.4 ? this.vx : Math.sin(this.heading);
     const refZ = horizSpeed > 0.4 ? this.vz : Math.cos(this.heading);
     const dot = refX * bestTx + refZ * bestTz;
     this.grindDir = dot >= 0 ? 1 : -1;
 
-    // Не прилипаем к самому концу перил, если вылетаем с него наружу.
     if ((this.grindDir === 1 && bestS >= rail.totalLength - 0.12) || (this.grindDir === -1 && bestS <= 0.12)) {
       return false;
     }
@@ -420,7 +491,6 @@ export class SkaterPhysics {
     this.vx = dx * this.grindSpeed;
     this.vz = dz * this.grindSpeed;
     if (Math.hypot(dx, dz) > 1e-4) this.heading = Math.atan2(dx, dz);
-    void bestTy;
 
     this.result.grindStarted = true;
     this.result.grindRailId = rail.id;
@@ -430,24 +500,23 @@ export class SkaterPhysics {
   private stepGrind(cmd: MoveCommand, dt: number): void {
     const rail = this.rails[this.activeRailIndex];
     const gc = this.grindConfig;
+    const maxSp = this.effectiveMaxSpeed;
     if (!rail) {
       this.state = 'airborne';
       return;
     }
 
     const sample = rail.sampleAtDistance(this.grindS, this.scratchSample);
-    // Corner Boost при прохождении изгиба перил.
     if (sample.curvature > 0.03) {
-      const cap = this.tuning.maxSpeed * 1.2;
+      const cap = maxSp * 1.2;
       this.grindSpeed = Math.min(cap, this.grindSpeed + sample.curvature * gc.cornerBoostPerRad * this.grindSpeed * dt);
     }
-    // Лёгкое подталкивание вперёд, если игрок жмёт по ходу гринда.
     if (this.inMag > 0.2) {
       const dirX = sample.tx * this.grindDir;
       const dirZ = sample.tz * this.grindDir;
       const align = this.inDirX * dirX + this.inDirZ * dirZ;
-      if (align > 0.25 && this.grindSpeed < this.tuning.maxSpeed) {
-        this.grindSpeed = Math.min(this.tuning.maxSpeed, this.grindSpeed + 3.5 * align * dt);
+      if (align > 0.25 && this.grindSpeed < maxSp) {
+        this.grindSpeed = Math.min(maxSp, this.grindSpeed + 3.5 * align * dt);
       }
     }
     this.grindSpeed = Math.max(gc.minGrindSpeed, this.grindSpeed);
@@ -456,7 +525,6 @@ export class SkaterPhysics {
     this.grindS += this.grindDir * ds;
     this.result.grindDistance = ds;
 
-    // Сход с конца перил — сохраняем Coyote Time (120 мс)!
     if (this.grindS > rail.totalLength || this.grindS < 0) {
       const endSample = rail.sampleAtDistance(clamp(this.grindS, 0, rail.totalLength), this.scratchSample);
       const idx = this.activeRailIndex;
@@ -478,13 +546,13 @@ export class SkaterPhysics {
       this.state = 'airborne';
       this.airTime = 0;
       this.jumpCutEnabled = false;
+      this.beginAirSpin();
       this.coyoteTimer = this.tuning.coyoteTime;
       this.result.grindEnded = true;
       return;
     }
 
     const next = rail.sampleAtDistance(this.grindS, this.scratchSample);
-    // Плавный snap на рельсу за 70 мс без рывка.
     let snapK = 0;
     if (this.snapTimer > 0) {
       this.snapTimer = Math.max(0, this.snapTimer - dt);
@@ -507,6 +575,10 @@ export class SkaterPhysics {
     void cmd;
   }
 
+  /**
+   * Обработка трамплинов на земле: подъём по деке, вылет с верхней кромки
+   * и мягкое касательное соскальзывание с боковых/задних стенок без застревания и потери скорости.
+   */
   private resolveRampsOnGround(): void {
     if (this.ramps.length === 0) {
       this.y = 0;
@@ -514,7 +586,10 @@ export class SkaterPhysics {
       return;
     }
 
+    const jumpVelScale = Math.sqrt(this.jumpHeightScale);
+    const pad = 0.24;
     let bestDeckY = -1;
+
     for (let i = 0; i < this.ramps.length; i++) {
       const ramp = this.ramps[i]!;
       const prevU = ramp.localU(this.prevX, this.prevZ);
@@ -527,48 +602,67 @@ export class SkaterPhysics {
       if (
         prevU <= ramp.halfL &&
         curU > ramp.halfL &&
-        Math.abs(prevV) <= ramp.halfW + 0.15 &&
+        Math.abs(prevV) <= ramp.halfW + 0.18 &&
         vForward > 2.2 &&
         this.prevY >= ramp.height * 0.35
       ) {
         this.y = ramp.height;
-        const speedScale = clamp(vForward / (this.tuning.maxSpeed * 0.78), 0.58, 1.22);
-        this.launch(ramp.kickVy * speedScale);
+        const speedScale = clamp(vForward / (this.tuning.maxSpeed * 0.78), 0.62, 1.25);
+        this.launch(ramp.kickVy * jumpVelScale * speedScale);
         this.coyoteTimer = this.tuning.coyoteTime;
         this.result.rampLaunched = true;
         this.result.rampId = ramp.id;
         return;
       }
 
-      // 2. Столкновение с задним высоким торцом или высокой боковиной со льда.
-      if (Math.abs(curU) <= ramp.halfL && Math.abs(curV) <= ramp.halfW) {
-        const t = (curU + ramp.halfL) / ramp.length;
+      // 2. Мягкое соскальзывание вдоль высокой боковой или задней стенки трамплина.
+      if (curU >= -ramp.halfL && curU <= ramp.halfL + pad && Math.abs(curV) <= ramp.halfW + pad) {
+        const t = clamp01((curU + ramp.halfL) / ramp.length);
         const deckY = ramp.height * (0.35 * t + 0.65 * t * t);
-        const enteredFromBack = prevU > ramp.halfL && vForward < 0;
-        const enteredHighSide = Math.abs(prevV) > ramp.halfW && this.prevY + 0.24 < deckY;
-        if (enteredFromBack) {
-          const push = ramp.halfL + 0.04 - curU;
-          this.x += ramp.fx * push;
-          this.z += ramp.fz * push;
-          if (vForward < 0) {
-            this.vx -= ramp.fx * vForward * 1.1;
-            this.vz -= ramp.fz * vForward * 1.1;
+        const isHighWall = this.prevY + 0.2 < deckY;
+
+        if (isHighWall) {
+          const sp = Math.hypot(this.vx, this.vz);
+          const fromBack = prevU > ramp.halfL;
+          if (fromBack) {
+            // Задняя стенка: мягко скользим вдоль поперечной оси (rx, rz) в ближайшую сторону.
+            const outU = ramp.halfL + pad;
+            const du = outU - curU;
+            this.x += ramp.fx * du;
+            this.z += ramp.fz * du;
+            if (vForward < 0 && sp > 0.2) {
+              const vLat = this.vx * ramp.rx + this.vz * ramp.rz;
+              const sideSign = Math.abs(vLat) > 0.2 ? Math.sign(vLat) : curV >= 0 ? 1 : -1;
+              const keep = Math.max(Math.abs(vLat), sp * 0.9);
+              this.vx = ramp.rx * sideSign * keep;
+              this.vz = ramp.rz * sideSign * keep;
+              this.heading = rotateTowards(this.heading, Math.atan2(this.vx, this.vz), 0.6);
+            }
+            continue;
           }
-          continue;
-        }
-        if (enteredHighSide) {
-          const sign = prevV >= 0 ? 1 : -1;
-          const push = sign * (ramp.halfW + 0.04) - curV;
-          this.x += ramp.rx * push;
-          this.z += ramp.rz * push;
-          const vLat = this.vx * ramp.rx + this.vz * ramp.rz;
-          if (vLat * sign < 0) {
-            this.vx -= ramp.rx * vLat;
-            this.vz -= ramp.rz * vLat;
+
+          if (Math.abs(prevV) > ramp.halfW - 0.05) {
+            // Боковая стенка: выталкиваем наружу и сохраняем ~94% импульса вдоль продольной оси трамплина!
+            const sideSign = prevV >= 0 ? 1 : -1;
+            const outV = sideSign * (ramp.halfW + pad);
+            const dv = outV - curV;
+            this.x += ramp.rx * dv;
+            this.z += ramp.rz * dv;
+            const vLat = this.vx * ramp.rx + this.vz * ramp.rz;
+            if (vLat * sideSign < 0 && sp > 0.2) {
+              const dirSign = Math.abs(vForward) > 0.15 ? Math.sign(vForward) : 1;
+              const keep = Math.max(Math.abs(vForward), sp * 0.94);
+              this.vx = ramp.fx * dirSign * keep;
+              this.vz = ramp.fz * dirSign * keep;
+              this.heading = rotateTowards(this.heading, Math.atan2(this.vx, this.vz), 0.6);
+            }
+            continue;
           }
-          continue;
         }
-        if (deckY > bestDeckY) bestDeckY = deckY;
+
+        if (Math.abs(curU) <= ramp.halfL && Math.abs(curV) <= ramp.halfW && deckY > bestDeckY) {
+          bestDeckY = deckY;
+        }
       }
     }
 
@@ -576,7 +670,6 @@ export class SkaterPhysics {
       this.y = bestDeckY;
       this.onRampDeck = true;
     } else {
-      // Съезд вбок с высокой части деки плавно переводит в воздух с сохранением Coyote Time.
       if (this.onRampDeck && this.prevY > 0.22) {
         this.y = this.prevY;
         this.launch(0);
@@ -622,7 +715,7 @@ export class SkaterPhysics {
     const charge = clamp01(this.brakeTime / t.springPushChargeTime);
     if (withDirection && this.inMag > 0.3 && this.brakeTime > 0.05) {
       const current = Math.hypot(this.vx, this.vz);
-      const push = Math.max(t.springPushSpeed * charge, current * 0.5);
+      const push = Math.max(t.springPushSpeed * this.speedScale * charge, current * 0.5);
       this.vx = this.inDirX * push;
       this.vz = this.inDirZ * push;
       this.heading = Math.atan2(this.inDirX, this.inDirZ);
@@ -652,13 +745,15 @@ export class SkaterPhysics {
 
   private stepGround(dt: number): void {
     const t = this.tuning;
+    const maxSp = this.effectiveMaxSpeed;
+    const effAccel = t.accel * (1 + (this.speedScale - 1) * 0.75);
     const im = this.inMag;
     const speed = Math.hypot(this.vx, this.vz);
     const hasInput = im > 0.05;
 
     if (hasInput) {
       const target = Math.atan2(this.inDirX, this.inDirZ);
-      const rate = lerp(t.turnRateLow, t.turnRateHigh, clamp01(speed / t.maxSpeed));
+      const rate = lerp(t.turnRateLow, t.turnRateHigh, clamp01(speed / maxSp));
       this.heading = rotateTowards(this.heading, target, rate * im * dt);
     }
 
@@ -670,12 +765,12 @@ export class SkaterPhysics {
     let vL = this.vx * rx + this.vz * rz;
 
     const align = hasInput ? Math.max(0, this.inDirX * fx + this.inDirZ * fz) : 0;
-    const limit = t.maxSpeed * im;
+    const limit = maxSp * im;
     if (hasInput && align > 0 && vF > limit) {
       vF = damp(vF, limit, t.forwardDrag, dt);
     } else {
       if (hasInput && vF < limit) {
-        vF = Math.min(limit, vF + t.accel * im * align * dt);
+        vF = Math.min(limit, vF + effAccel * im * align * dt);
       }
       vF *= Math.exp(-t.forwardDrag * dt);
     }
@@ -689,7 +784,7 @@ export class SkaterPhysics {
     let carveTarget = 0;
     if (hasInput && vF > 0 && speed > t.carveMinSpeed) {
       const k = smoothstep(t.carveMinSpeed, t.carveMinSpeed + 2, speed);
-      const cap = t.maxSpeed * t.carveSpeedCap;
+      const cap = maxSp * t.carveSpeedCap;
       const maxVf = Math.sqrt(Math.max(0, cap * cap - vL * vL));
       if (vF < maxVf) vF = Math.min(maxVf, vF + Math.abs(lostLateral) * t.carveEfficiency * k);
       carveTarget = clamp01((Math.abs(vL) / Math.max(speed, 1)) * 4) * k;
@@ -702,6 +797,7 @@ export class SkaterPhysics {
 
   private stepAir(cmd: MoveCommand, dt: number): void {
     const t = this.tuning;
+    const maxSp = this.effectiveMaxSpeed;
     const afterTakeoffTick = this.airTime > 1e-6;
     this.airTime += dt;
     this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
@@ -711,12 +807,38 @@ export class SkaterPhysics {
     else if (afterTakeoffTick && this.jumpCutEnabled && !cmd.jumpHeld) g *= t.jumpCutGravityMul;
     this.vy -= g * dt;
 
-    // В воздухе A/D вращает корпус (TrickDetector), поэтому горизонтальную траекторию не уводит вбок.
+    // Воздушное вращение корпуса вокруг оси Y (от Q/E, A/D или ←/→).
+    const spinInput = Math.abs(cmd.spin) > 0.05 ? cmd.spin : cmd.moveX;
+    const maxSpinRate = this.baseSpinRateRad * this.spinRateScale;
+    if (Math.abs(spinInput) > 0.12) {
+      const targetVel = -clamp(spinInput, -1, 1) * maxSpinRate;
+      this.spinVel = damp(this.spinVel, targetVel, 28, dt);
+      const delta = this.spinVel * dt;
+      this.spinOffset += delta;
+      this.totalSpinRad += delta;
+    } else {
+      this.spinVel = damp(this.spinVel, 0, 16, dt);
+      const inertia = this.spinVel * dt;
+      this.spinOffset += inertia;
+      this.totalSpinRad += inertia;
+
+      // Мягкий Landing Angle Assist: плавно доводит угол к ближайшему кратному 180°.
+      const nearestPi = Math.round(this.spinOffset / Math.PI) * Math.PI;
+      const diff = nearestPi - this.spinOffset;
+      if (Math.abs(diff) <= this.assistWindowRad) {
+        const smooth = damp(0, diff, 11, dt);
+        const maxStep = this.assistRateRad * dt;
+        const corr = clamp(smooth, -maxStep, maxStep);
+        this.spinOffset += corr;
+        this.totalSpinRad += corr;
+      }
+    }
+
     if (Math.abs(cmd.moveY) > 0.05) {
       const before = Math.hypot(this.vx, this.vz);
       this.vz += -cmd.moveY * t.accel * t.airControl * dt;
       const after = Math.hypot(this.vx, this.vz);
-      const cap = Math.max(before, t.maxSpeed);
+      const cap = Math.max(before, maxSp);
       if (after > cap) {
         const k = cap / after;
         this.vx *= k;
@@ -730,7 +852,6 @@ export class SkaterPhysics {
 
     this.y += this.vy * dt;
 
-    // Проверяем посадку на деку трамплина сверху либо на лёд (y = 0).
     let floorY = 0;
     for (let i = 0; i < this.ramps.length; i++) {
       const h = this.ramps[i]!.deckHeightAt(this.x, this.z);
@@ -750,7 +871,6 @@ export class SkaterPhysics {
     }
   }
 
-  /** Мягкие снежные борта: эллипс, скольжение по касательной с сохранением импульса. */
   private constrainToArena(): void {
     const t = this.tuning;
     const a = t.arenaRadiusX;
@@ -806,7 +926,8 @@ export class SkaterPhysics {
       Number.isFinite(this.vx) &&
       Number.isFinite(this.vy) &&
       Number.isFinite(this.vz) &&
-      Number.isFinite(this.heading)
+      Number.isFinite(this.heading) &&
+      Number.isFinite(this.spinOffset)
     );
   }
 }

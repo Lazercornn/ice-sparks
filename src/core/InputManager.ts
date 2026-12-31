@@ -8,6 +8,7 @@ import { ActionBuffer } from './ActionBuffer';
 export interface RawInput {
   moveX: number;
   moveY: number;
+  spin: number;
   jumpHeld: boolean;
   brake: boolean;
 }
@@ -21,7 +22,7 @@ export interface InputSource {
   detach(): void;
 }
 
-/** Клавиатура: WASD + стрелки, Space — прыжок, Shift — торможение. */
+/** Клавиатура: WASD + стрелки, Q/E (+ A/D и ←/→) — вращение в воздухе, Space — прыжок, Shift — торможение. */
 export class KeyboardSource implements InputSource {
   private readonly down = new Set<string>();
   private jumpPresses = 0;
@@ -69,12 +70,24 @@ export class KeyboardSource implements InputSource {
     const d = this.down;
     let x = 0;
     let y = 0;
-    if (d.has('KeyA') || d.has('ArrowLeft')) x -= 1;
-    if (d.has('KeyD') || d.has('ArrowRight')) x += 1;
+    let sp = 0;
+    if (d.has('KeyA') || d.has('ArrowLeft')) {
+      x -= 1;
+      sp -= 1;
+    }
+    if (d.has('KeyD') || d.has('ArrowRight')) {
+      x += 1;
+      sp += 1;
+    }
+    if (d.has('KeyQ')) sp -= 1;
+    if (d.has('KeyE')) sp += 1;
+    sp = Math.max(-1, Math.min(1, sp));
+
     if (d.has('KeyW') || d.has('ArrowUp')) y += 1;
     if (d.has('KeyS') || d.has('ArrowDown')) y -= 1;
     if (Math.abs(x) > Math.abs(out.moveX)) out.moveX = x;
     if (Math.abs(y) > Math.abs(out.moveY)) out.moveY = y;
+    if (Math.abs(sp) > Math.abs(out.spin)) out.spin = sp;
     out.jumpHeld = out.jumpHeld || d.has('Space');
     out.brake = out.brake || d.has('ShiftLeft') || d.has('ShiftRight');
   }
@@ -91,6 +104,8 @@ export class KeyboardSource implements InputSource {
       case 'KeyA':
       case 'KeyS':
       case 'KeyD':
+      case 'KeyQ':
+      case 'KeyE':
       case 'ArrowUp':
       case 'ArrowDown':
       case 'ArrowLeft':
@@ -106,8 +121,10 @@ export class KeyboardSource implements InputSource {
 
   private readonly onKeyDown = (e: Event): void => {
     if (!(e instanceof KeyboardEvent)) return;
+    // Не перехватываем клавиши, если фокус на кнопке/поле ввода.
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     if (this.handleKeyDown(e.code, e.repeat)) {
-      // Не даём странице скроллиться стрелками/пробелом.
       e.preventDefault();
     }
   };
@@ -128,8 +145,15 @@ export class KeyboardSource implements InputSource {
  */
 export class InputManager {
   private readonly sources: InputSource[] = [];
-  private readonly raw: RawInput = { moveX: 0, moveY: 0, jumpHeld: false, brake: false };
-  private readonly command: MoveCommand = { moveX: 0, moveY: 0, jump: false, jumpHeld: false, brake: false };
+  private readonly raw: RawInput = { moveX: 0, moveY: 0, spin: 0, jumpHeld: false, brake: false };
+  private readonly command: MoveCommand = {
+    moveX: 0,
+    moveY: 0,
+    spin: 0,
+    jump: false,
+    jumpHeld: false,
+    brake: false,
+  };
   readonly jumpBuffer: ActionBuffer;
   private actionCount = 0;
 
@@ -149,7 +173,7 @@ export class InputManager {
     for (const s of this.sources) s.detach();
   }
 
-  /** Есть ли активное управление (для прерывания showcase-камеры и т.п.). */
+  /** Есть ли активное управление (для мгновенного прерывания Build Showcase камеры). */
   get hasActivity(): boolean {
     return this.actionCount > 0;
   }
@@ -159,6 +183,7 @@ export class InputManager {
     const raw = this.raw;
     raw.moveX = 0;
     raw.moveY = 0;
+    raw.spin = 0;
     raw.jumpHeld = false;
     raw.brake = false;
     let presses = 0;
@@ -178,10 +203,13 @@ export class InputManager {
     const cmd = this.command;
     cmd.moveX = mx;
     cmd.moveY = my;
+    // Вращение НЕ делится на √2 при зажатом W — полный отклик 360° с трамплина!
+    cmd.spin = Math.max(-1, Math.min(1, raw.spin));
     cmd.jump = this.jumpBuffer.pending;
     cmd.jumpHeld = raw.jumpHeld;
     cmd.brake = raw.brake;
-    this.actionCount = len > 0.01 || raw.jumpHeld || raw.brake || presses > 0 ? this.actionCount + 1 : 0;
+    const active = len > 0.01 || Math.abs(cmd.spin) > 0.01 || raw.jumpHeld || raw.brake || presses > 0;
+    this.actionCount = active ? this.actionCount + 1 : 0;
     return cmd;
   }
 

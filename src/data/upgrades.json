@@ -1,0 +1,48 @@
+{
+  "upgrades": [
+    {
+      "id": "speed",
+      "name": "Скорость скольжения",
+      "description": "Повышает максимальную скорость и тягу отталкивания",
+      "baseCost": 60,
+      "growth": 1.5,
+      "maxLevel": 8,
+      "maxBonus": 0.65,
+      "baseValue": 1.0,
+      "unit": "percent"
+    },
+    {
+      "id": "jump",
+      "name": "Высота прыжка",
+      "description": "Усиливает щелчок ото льда и вылет с трамплинов",
+      "baseCost": 75,
+      "growth": 1.5,
+      "maxLevel": 8,
+      "maxBonus": 0.55,
+      "baseValue": 1.0,
+      "unit": "percent"
+    },
+    {
+      "id": "spin",
+      "name": "Скорость вращения",
+      "description": "Ускоряет крутку в воздухе для стабильных 540° и 720°",
+      "baseCost": 90,
+      "growth": 1.55,
+      "maxLevel": 8,
+      "maxBonus": 0.8,
+      "baseValue": 1.0,
+      "unit": "percent"
+    },
+    {
+      "id": "comboTimer",
+      "name": "Запас таймера комбо",
+      "description": "Даёт больше времени на связку объектов через дугу",
+      "baseCost": 110,
+      "growth": 1.6,
+      "maxLevel": 8,
+      "maxBonus": 2.0,
+      "baseValue": 2.5,
+      "unit": "seconds"
+    }
+  ]
+}

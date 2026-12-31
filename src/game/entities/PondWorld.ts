@@ -1,14 +1,24 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
- * Уютный замёрзший пруд: небо, снежная земля, лёд, снежные борта, ёлки, фонари, домик, снегопад.
- * Все повторяющиеся объекты — InstancedMesh; свет — Hemisphere + Directional (+ emissive и glow-пятна).
+ * Базовый замёрзший пруд на 0%: небо (с поддержкой северного сияния на 100%),
+ * снежный берег, фактурный лёд, мягкие снежные валуны по кромке, далёкие горы и снегопад.
+ * Все покупаемые ёлки, фонари, гирлянды, домик и объекты трюков живут в WorldObjectManager!
  */
 
-const SNOW_COUNT = 700;
+const SNOW_COUNT = 650;
 const SNOW_AREA = 60;
 const SNOW_HEIGHT = 22;
+
+export interface SkyUniforms {
+  [uniform: string]: THREE.IUniform;
+  uTop: { value: THREE.Color };
+  uMid: { value: THREE.Color };
+  uHorizon: { value: THREE.Color };
+  uAuroraColor: { value: THREE.Color };
+  uAuroraStrength: { value: number };
+  uTime: { value: number };
+}
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -21,21 +31,7 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function paintVertexColor(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeometry {
-  const g = geo.index ? geo.toNonIndexed() : geo;
-  const count = g.getAttribute('position').count;
-  const colors = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) {
-    colors[i * 3] = color.r;
-    colors[i * 3 + 1] = color.g;
-    colors[i * 3 + 2] = color.b;
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  if (g.getAttribute('uv')) g.deleteAttribute('uv');
-  return g;
-}
-
-function makeRadialTexture(inner: string, outer: string, size = 128): THREE.CanvasTexture {
+export function makeRadialTexture(inner: string, outer: string, size = 128): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d');
@@ -61,14 +57,12 @@ function makeIceTexture(): THREE.CanvasTexture {
     ctx.fillStyle = '#e7f4fc';
     ctx.fillRect(0, 0, size, size);
 
-    // Помощник бесшовного рисования по тайлу (9 копий по краям).
     const tiled = (draw: (ox: number, oy: number) => void): void => {
       for (let ox = -size; ox <= size; ox += size) {
         for (let oy = -size; oy <= size; oy += size) draw(ox, oy);
       }
     };
 
-    // 1. Мягкие облака глубины подлёдной воды.
     for (let i = 0; i < 110; i++) {
       const x = rnd() * size;
       const y = rnd() * size;
@@ -83,7 +77,6 @@ function makeIceTexture(): THREE.CanvasTexture {
       });
     }
 
-    // 2. Лёгкие дуги старых следов коньков (ориентиры скорости по всему пруду).
     ctx.lineWidth = 1.25;
     for (let i = 0; i < 75; i++) {
       const cx = rnd() * size;
@@ -100,7 +93,6 @@ function makeIceTexture(): THREE.CanvasTexture {
       });
     }
 
-    // 3. Мягкие снежные пятна-позёмка на поверхности льда.
     for (let i = 0; i < 85; i++) {
       const x = rnd() * size;
       const y = rnd() * size;
@@ -123,7 +115,6 @@ function makeIceTexture(): THREE.CanvasTexture {
       });
     }
 
-    // 4. Тонкие морозные трещины с двойной гранью (тень + светлый блик).
     for (let i = 0; i < 48; i++) {
       const pts: [number, number][] = [];
       let x = rnd() * size;
@@ -155,7 +146,6 @@ function makeIceTexture(): THREE.CanvasTexture {
       });
     }
 
-    // 5. Мелкие искрящиеся блики кристаллов льда.
     for (let i = 0; i < 240; i++) {
       const x = rnd() * size;
       const y = rnd() * size;
@@ -176,6 +166,10 @@ function makeIceTexture(): THREE.CanvasTexture {
 
 export class PondWorld {
   readonly group = new THREE.Group();
+  readonly skyUniforms: SkyUniforms;
+  readonly iceMaterial: THREE.MeshStandardMaterial;
+  private auroraCurtain: THREE.Mesh | null = null;
+
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
   private readonly textures: THREE.Texture[] = [];
@@ -184,20 +178,15 @@ export class PondWorld {
   private readonly snowGeo: THREE.BufferGeometry;
   private readonly snowPoints: THREE.Points;
   private elapsed = 0;
-  private readonly lanternHeads: THREE.InstancedMesh;
 
   constructor(private readonly radiusX: number, private readonly radiusZ: number) {
     const rnd = mulberry32(42);
-    this.buildSky();
+    this.skyUniforms = this.buildSky();
     this.buildGround(rnd);
-    this.buildIce();
+    this.iceMaterial = this.buildIce();
     this.buildSnowbanks(rnd);
-    this.buildTrees(rnd);
-    this.lanternHeads = this.buildLanterns();
-    this.buildCabin();
     this.buildMountains(rnd);
 
-    // Снегопад (Points, 1 draw call).
     this.snowPositions = new Float32Array(SNOW_COUNT * 3);
     this.snowSpeeds = new Float32Array(SNOW_COUNT);
     for (let i = 0; i < SNOW_COUNT; i++) {
@@ -211,11 +200,11 @@ export class PondWorld {
     const flake = this.trackTex(makeRadialTexture('rgba(255,255,255,1)', 'rgba(255,255,255,0)', 32));
     const snowMat = this.trackMat(
       new THREE.PointsMaterial({
-        size: 0.16,
+        size: 0.15,
         map: flake,
         transparent: true,
         depthWrite: false,
-        opacity: 0.9,
+        opacity: 0.85,
         sizeAttenuation: true,
       }),
     );
@@ -237,7 +226,6 @@ export class PondWorld {
       let y = (p[i3 + 1] ?? 0) - speed * dt;
       let z = (p[i3 + 2] ?? 0) + Math.cos(time * 0.5 + i * 0.7) * 0.2 * dt;
       if (y < 0) y += SNOW_HEIGHT;
-      // Держим снегопад вокруг фокуса камеры (тороидальная обёртка).
       const dx = x - focusX;
       const dz = z - focusZ;
       if (dx > half) x -= SNOW_AREA;
@@ -248,13 +236,9 @@ export class PondWorld {
       p[i3 + 1] = y;
       p[i3 + 2] = z;
     }
-    const attr = this.snowGeo.getAttribute('position');
-    attr.needsUpdate = true;
-
-    // Лёгкое мерцание фонарей.
-    const mat = this.lanternHeads.material;
-    if (mat instanceof THREE.MeshStandardMaterial) {
-      mat.emissiveIntensity = 2.2 + Math.sin(time * 3.1) * 0.12 + Math.sin(time * 7.3) * 0.06;
+    this.snowGeo.getAttribute('position').needsUpdate = true;
+    if (this.auroraCurtain) {
+      this.auroraCurtain.visible = this.skyUniforms.uAuroraStrength.value > 0.02;
     }
   }
 
@@ -264,8 +248,6 @@ export class PondWorld {
     for (const t of this.textures) t.dispose();
     this.group.clear();
   }
-
-  // ---------------------------------------------------------------------------
 
   private track<T extends THREE.BufferGeometry>(g: T): T {
     this.geometries.push(g);
@@ -282,18 +264,22 @@ export class PondWorld {
     return t;
   }
 
-  private buildSky(): void {
-    const geo = this.track(new THREE.SphereGeometry(180, 24, 12));
+  private buildSky(): SkyUniforms {
+    const uniforms: SkyUniforms = {
+      uTop: { value: new THREE.Color('#B8C8D8') },
+      uMid: { value: new THREE.Color('#C3D1DF') },
+      uHorizon: { value: new THREE.Color('#D1DEE8') },
+      uAuroraColor: { value: new THREE.Color('#4FFFB0') },
+      uAuroraStrength: { value: 0 },
+      uTime: { value: 0 },
+    };
+    const geo = this.track(new THREE.SphereGeometry(180, 28, 14));
     const mat = this.trackMat(
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         depthWrite: false,
         fog: false,
-        uniforms: {
-          uTop: { value: new THREE.Color('#2b3f73') },
-          uMid: { value: new THREE.Color('#8f9fd0') },
-          uHorizon: { value: new THREE.Color('#f3c6c0') },
-        },
+        uniforms,
         vertexShader: /* glsl */ `
           varying vec3 vDir;
           void main() {
@@ -305,11 +291,25 @@ export class PondWorld {
           uniform vec3 uTop;
           uniform vec3 uMid;
           uniform vec3 uHorizon;
+          uniform vec3 uAuroraColor;
+          uniform float uAuroraStrength;
+          uniform float uTime;
           varying vec3 vDir;
           void main() {
             float h = clamp(vDir.y, -0.2, 1.0);
-            vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.25, h));
-            col = mix(col, uTop, smoothstep(0.25, 0.85, h));
+            vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
+            col = mix(col, uTop, smoothstep(0.28, 0.88, h));
+
+            // Ленты северного сияния над северным горизонтом (z < 0) на 75%–100%.
+            if (uAuroraStrength > 0.01 && vDir.z < 0.1) {
+              float northMask = smoothstep(0.1, -0.55, vDir.z);
+              float bandY = smoothstep(0.06, 0.26, h) * (1.0 - smoothstep(0.32, 0.62, h));
+              float wave = sin(vDir.x * 7.5 + uTime * 0.65) * 0.5 + 0.5;
+              float wave2 = sin(vDir.x * 13.0 - uTime * 0.42 + vDir.y * 6.0) * 0.5 + 0.5;
+              float curtain = pow(wave * 0.65 + wave2 * 0.35, 1.6);
+              col += uAuroraColor * (northMask * bandY * curtain * uAuroraStrength * 0.65);
+            }
+
             gl_FragColor = vec4(col, 1.0);
             #include <colorspace_fragment>
           }
@@ -320,6 +320,50 @@ export class PondWorld {
     sky.renderOrder = -1;
     sky.frustumCulled = false;
     this.group.add(sky);
+
+    // Низкая лента северного сияния (#4FFFB0) вдоль северной кромки пруда, хорошо читаемая в ракурсе камеры 40° на 100%.
+    const curtainGeo = this.track(new THREE.CylinderGeometry(28, 30, 9.5, 40, 1, true, Math.PI * 0.65, Math.PI * 0.7));
+    curtainGeo.translate(0, 5.0, 2);
+    const curtainMat = this.trackMat(
+      new THREE.ShaderMaterial({
+        side: THREE.DoubleSide,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        uniforms,
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uAuroraColor;
+          uniform float uAuroraStrength;
+          uniform float uTime;
+          varying vec2 vUv;
+          void main() {
+            float edgeX = sin(vUv.x * 3.14159265);
+            float fadeY = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.45, 1.0, vUv.y));
+            float w1 = sin(vUv.x * 22.0 + uTime * 0.9) * 0.5 + 0.5;
+            float w2 = sin(vUv.x * 37.0 - uTime * 0.6 + vUv.y * 5.0) * 0.5 + 0.5;
+            float rays = pow(w1 * 0.6 + w2 * 0.4, 1.8);
+            float a = edgeX * fadeY * (0.28 + 0.72 * rays) * uAuroraStrength * 0.52;
+            if (a < 0.004) discard;
+            gl_FragColor = vec4(uAuroraColor, a);
+            #include <colorspace_fragment>
+          }
+        `,
+      }),
+    );
+    this.auroraCurtain = new THREE.Mesh(curtainGeo, curtainMat);
+    this.auroraCurtain.visible = false;
+    this.auroraCurtain.renderOrder = 3;
+    this.group.add(this.auroraCurtain);
+
+    return uniforms;
   }
 
   private buildGround(rnd: () => number): void {
@@ -332,7 +376,6 @@ export class PondWorld {
       const x = pos.getX(i);
       const z = pos.getZ(i);
       const r = Math.sqrt((x / a) * (x / a) + (z / b) * (z / b));
-      // Внутри пруда земля чуть ниже льда; снаружи — пологие сугробы.
       let y = -0.05;
       if (r > 1.05) {
         const t = Math.min(1, (r - 1.05) / 0.6);
@@ -349,7 +392,7 @@ export class PondWorld {
     this.group.add(mesh);
   }
 
-  private buildIce(): void {
+  private buildIce(): THREE.MeshStandardMaterial {
     const geo = this.track(new THREE.CircleGeometry(1, 72));
     geo.rotateX(-Math.PI / 2);
     geo.scale(this.radiusX + 0.6, 1, this.radiusZ + 0.6);
@@ -360,13 +403,14 @@ export class PondWorld {
         map: tex,
         roughness: 0.18,
         metalness: 0.05,
-        emissive: '#16324a',
-        emissiveIntensity: 0.25,
+        emissive: '#1d4060',
+        emissiveIntensity: 0.18,
       }),
     );
     const ice = new THREE.Mesh(geo, mat);
     ice.receiveShadow = true;
     this.group.add(ice);
+    return mat;
   }
 
   private buildSnowbanks(rnd: () => number): void {
@@ -393,169 +437,8 @@ export class PondWorld {
       mesh.setMatrixAt(i, m);
     }
     mesh.instanceMatrix.needsUpdate = true;
-    mesh.castShadow = false;
     mesh.receiveShadow = true;
     this.group.add(mesh);
-  }
-
-  private buildTrees(rnd: () => number): void {
-    // Одна геометрия ёлки с вертекс-цветами: ствол + 3 яруса + снежные шапки.
-    const trunkCol = new THREE.Color('#6b4a32');
-    const greenA = new THREE.Color('#1f5f4a');
-    const greenB = new THREE.Color('#2b7558');
-    const snowCol = new THREE.Color('#f4f9ff');
-    const parts: THREE.BufferGeometry[] = [];
-    const trunk = new THREE.CylinderGeometry(0.18, 0.24, 1.0, 6);
-    trunk.translate(0, 0.5, 0);
-    parts.push(paintVertexColor(trunk, trunkCol));
-    const tiers = [
-      { r: 1.5, h: 1.9, y: 0.8, c: greenA },
-      { r: 1.15, h: 1.6, y: 1.9, c: greenB },
-      { r: 0.8, h: 1.3, y: 2.9, c: greenA },
-    ];
-    for (const tier of tiers) {
-      const cone = new THREE.ConeGeometry(tier.r, tier.h, 7);
-      cone.translate(0, tier.y + tier.h / 2, 0);
-      parts.push(paintVertexColor(cone, tier.c));
-      const cap = new THREE.ConeGeometry(tier.r * 0.45, tier.h * 0.32, 7);
-      cap.translate(0, tier.y + tier.h - tier.h * 0.16 + 0.02, 0);
-      parts.push(paintVertexColor(cap, snowCol));
-    }
-    const merged = mergeGeometries(parts, false);
-    for (const p of parts) p.dispose();
-    trunk.dispose();
-    if (!merged) return;
-    merged.computeVertexNormals();
-    const geo = this.track(merged);
-    const mat = this.trackMat(
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true }),
-    );
-
-    // Высокие объекты — только на севере, западе и востоке (юг — ближе к камере).
-    const positions: { x: number; z: number; s: number }[] = [];
-    let guard = 0;
-    while (positions.length < 46 && guard++ < 2000) {
-      const ang = Math.PI + rnd() * Math.PI * 1.0 - 0.15 + (rnd() - 0.5) * 0.3; // север ± края
-      const dist = 1.25 + rnd() * 0.9;
-      const x = Math.cos(ang) * this.radiusX * dist;
-      const z = Math.sin(ang) * this.radiusZ * dist;
-      if (z > 4) continue;
-      let ok = true;
-      for (const q of positions) {
-        if ((q.x - x) * (q.x - x) + (q.z - z) * (q.z - z) < 6.5) {
-          ok = false;
-          break;
-        }
-      }
-      if (ok) positions.push({ x, z, s: 0.8 + rnd() * 0.7 });
-    }
-    // Немного дальних ёлок по бокам.
-    for (let i = 0; i < 14; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      positions.push({ x: side * (this.radiusX * 1.6 + rnd() * 12), z: 2 + rnd() * 14, s: 0.8 + rnd() * 0.6 });
-    }
-
-    const mesh = new THREE.InstancedMesh(geo, mat, positions.length);
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const p = new THREE.Vector3();
-    const s = new THREE.Vector3();
-    const up = new THREE.Vector3(0, 1, 0);
-    positions.forEach((pt, i) => {
-      p.set(pt.x, 0.2, pt.z);
-      q.setFromAxisAngle(up, rnd() * Math.PI * 2);
-      s.setScalar(pt.s);
-      m.compose(p, q, s);
-      mesh.setMatrixAt(i, m);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    this.group.add(mesh);
-  }
-
-  private buildLanterns(): THREE.InstancedMesh {
-    const spots = [
-      { x: -14, z: -14.2 },
-      { x: 0, z: -16.6 },
-      { x: 14, z: -14.2 },
-      { x: -23.5, z: -2 },
-      { x: 23.5, z: -2 },
-    ];
-    const postGeo = this.track(new THREE.CylinderGeometry(0.07, 0.1, 2.6, 6));
-    postGeo.translate(0, 1.3, 0);
-    const headGeo = this.track(new THREE.OctahedronGeometry(0.28, 0));
-    const postMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#2d2f3a', roughness: 0.6, metalness: 0.4 }));
-    const headMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#ffe2a8',
-        emissive: '#ffb04a',
-        emissiveIntensity: 2.2,
-        roughness: 0.4,
-        flatShading: true,
-      }),
-    );
-    const glowTex = this.trackTex(makeRadialTexture('rgba(255,190,110,0.85)', 'rgba(255,170,90,0)'));
-    const glowGeo = this.track(new THREE.PlaneGeometry(1, 1));
-    glowGeo.rotateX(-Math.PI / 2);
-    const glowMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        map: glowTex,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        opacity: 0.55,
-      }),
-    );
-
-    const posts = new THREE.InstancedMesh(postGeo, postMat, spots.length);
-    const heads = new THREE.InstancedMesh(headGeo, headMat, spots.length);
-    const glows = new THREE.InstancedMesh(glowGeo, glowMat, spots.length);
-    const m = new THREE.Matrix4();
-    spots.forEach((sp, i) => {
-      m.makeTranslation(sp.x, 0, sp.z);
-      posts.setMatrixAt(i, m);
-      m.makeTranslation(sp.x, 2.75, sp.z);
-      heads.setMatrixAt(i, m);
-      m.makeScale(9, 1, 9);
-      m.setPosition(sp.x, 0.03, sp.z);
-      glows.setMatrixAt(i, m);
-    });
-    posts.castShadow = true;
-    glows.renderOrder = 2;
-    this.group.add(posts, heads, glows);
-    return heads;
-  }
-
-  private buildCabin(): void {
-    const cabin = new THREE.Group();
-    const wallGeo = this.track(new THREE.BoxGeometry(4.2, 2.6, 3.4));
-    wallGeo.translate(0, 1.3, 0);
-    const wallMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#8a4b3a', roughness: 0.9, flatShading: true }));
-    const roofShape = new THREE.Shape();
-    roofShape.moveTo(-2.6, 0);
-    roofShape.lineTo(2.6, 0);
-    roofShape.lineTo(0, 1.9);
-    roofShape.closePath();
-    const roofGeo = this.track(new THREE.ExtrudeGeometry(roofShape, { depth: 3.9, bevelEnabled: false }));
-    roofGeo.translate(0, 2.6, -1.95);
-    const roofMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#f5f9ff', roughness: 1, flatShading: true }));
-    const winGeo = this.track(new THREE.PlaneGeometry(0.9, 0.8));
-    const winMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#ffd58a', emissive: '#ffaa40', emissiveIntensity: 2.4 }),
-    );
-    const walls = new THREE.Mesh(wallGeo, wallMat);
-    const roof = new THREE.Mesh(roofGeo, roofMat);
-    walls.castShadow = roof.castShadow = true;
-    walls.receiveShadow = true;
-    const win1 = new THREE.Mesh(winGeo, winMat);
-    win1.position.set(-0.9, 1.4, 1.71);
-    const win2 = new THREE.Mesh(winGeo, winMat);
-    win2.position.set(0.9, 1.4, 1.71);
-    cabin.add(walls, roof, win1, win2);
-    cabin.position.set(-9, 0.3, -23);
-    cabin.rotation.y = 0.25;
-    this.group.add(cabin);
   }
 
   private buildMountains(rnd: () => number): void {
