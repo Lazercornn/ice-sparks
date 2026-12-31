@@ -1,0 +1,79 @@
+import { useEffect, useState } from 'react';
+import { gameBus } from '../core/gameBus';
+import type { DebugStats } from '../shared/types';
+
+const STATE_LABEL: Record<DebugStats['state'], string> = {
+  grounded: 'на льду',
+  airborne: 'в воздухе',
+  braking: 'торможение',
+};
+
+/** Dev-оверлей (F9): FPS, draw calls, треугольники, состояние физики. Обновление ~4 Гц. */
+export function DebugOverlay() {
+  const [open, setOpen] = useState(false);
+  const [stats, setStats] = useState<DebugStats | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'F9') {
+        e.preventDefault();
+        setOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    // Копируем объект: движок переиспользует один экземпляр.
+    return gameBus.on('debug:stats', (s) => setStats({ ...s }));
+  }, [open]);
+
+  if (!open) return null;
+
+  const rows: [string, string][] = stats
+    ? [
+        ['FPS', `${stats.fps.toFixed(0)} (${stats.frameMs.toFixed(1)} мс)`],
+        ['Draw calls', String(stats.drawCalls)],
+        ['Треугольники', stats.triangles.toLocaleString('ru-RU')],
+        ['Скорость', `${stats.speed.toFixed(2)} м/с`],
+        ['Состояние', STATE_LABEL[stats.state]],
+        ['Позиция', `${stats.posX.toFixed(1)}, ${stats.posY.toFixed(2)}, ${stats.posZ.toFixed(1)}`],
+        ['Карвинг', stats.carve.toFixed(2)],
+        ['Coyote', `${stats.coyoteMs.toFixed(0)} мс`],
+        ['Буфер прыжка', `${stats.jumpBufferMs.toFixed(0)} мс`],
+        ['Комбо', `x${stats.comboMult}`],
+        ['Звук', stats.audio],
+      ]
+    : [];
+
+  return (
+    <div className="absolute right-4 top-4 w-64 rounded-xl border border-white/15 bg-slate-950/75 p-3 font-mono text-xs text-slate-100 shadow-xl backdrop-blur">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="font-bold text-cyan-300">Отладка (F9)</span>
+        <button
+          type="button"
+          className="rounded bg-white/10 px-2 py-0.5 text-[11px] hover:bg-white/20"
+          onClick={() => gameBus.emit('debug:resetSkater', {})}
+        >
+          В центр
+        </button>
+      </div>
+      {rows.length === 0 ? (
+        <div className="text-slate-400">Сбор данных…</div>
+      ) : (
+        <table className="w-full">
+          <tbody>
+            {rows.map(([k, v]) => (
+              <tr key={k}>
+                <td className="pr-2 text-slate-400">{k}</td>
+                <td className="text-right">{v}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
