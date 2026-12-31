@@ -63,9 +63,9 @@ export class LandingRing {
     this.group.position.y = 0.02;
   }
 
-  update(x: number, y: number, z: number, time: number): void {
-    this.group.position.set(x, 0.02, z);
-    const h = Math.max(0, y);
+  update(x: number, y: number, z: number, time: number, surfaceY = 0): void {
+    this.group.position.set(x, surfaceY + 0.02, z);
+    const h = Math.max(0, y - surfaceY);
     const air = clamp01(h / 0.25);
     // Тень: чуть уменьшается и бледнеет с высотой.
     const sScale = 1 - clamp01(h / 3) * 0.35;

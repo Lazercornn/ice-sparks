@@ -16,6 +16,7 @@ export interface SkaterVisualInput {
   y: number;
   z: number;
   heading: number;
+  spinOffset: number;
   vx: number;
   vz: number;
   vy: number;
@@ -23,6 +24,7 @@ export interface SkaterVisualInput {
   lean: number;
   state: SkaterState;
   carve: number;
+  wobble: number;
 }
 
 export class SkaterMesh {
@@ -150,16 +152,20 @@ export class SkaterMesh {
     const d = Math.min(dt, 0.05);
     this.time += d;
     this.root.position.set(v.x, v.y, v.z);
-    this.root.rotation.y = v.heading;
+    this.root.rotation.y = v.heading + v.spinOffset;
 
-    // Крен корпуса (roll) вокруг продольной оси.
-    this.visualLean = damp(this.visualLean, v.lean, 14, d);
+    const wobbling = v.wobble > 0.001;
+    const wobbleWave = wobbling ? Math.sin(this.time * 34) * clamp01(v.wobble / 0.25) : 0;
+
+    // Крен корпуса (roll) вокруг продольной оси + комичное пошатывание на Sloppy.
+    this.visualLean = damp(this.visualLean, v.lean + wobbleWave * 0.36, 14, d);
     this.leanPivot.rotation.z = -this.visualLean;
 
-    // Squash & stretch: пружина вокруг цели, в воздухе — группировка.
+    // Squash & stretch: пружина вокруг цели, в воздухе — группировка, на перилах — устойчивый присед.
     const airborne = v.state === 'airborne';
     const braking = v.state === 'braking';
-    const target = airborne ? -0.08 : braking ? -0.12 : -0.03 * clamp01(v.speed / 8);
+    const grinding = v.state === 'grinding';
+    const target = airborne ? -0.08 : grinding ? -0.11 : braking ? -0.12 : -0.03 * clamp01(v.speed / 8);
     const k = 170;
     const c = 13;
     this.squashVel += (-(this.squash - target) * k - this.squashVel * c) * d;
@@ -170,24 +176,32 @@ export class SkaterMesh {
     this.body.scale.set(sxz, sy, sxz);
 
     // Наклон торса вперёд от скорости, назад при торможении.
-    const forwardTilt = braking ? -0.25 : 0.12 + 0.22 * clamp01(v.speed / 10);
+    const forwardTilt = braking ? -0.25 : grinding ? 0.24 : 0.12 + 0.22 * clamp01(v.speed / 10);
     this.upper.rotation.x = damp(this.upper.rotation.x, forwardTilt, 10, d);
 
-    // Ноги/руки: цикл толчков на земле, раскинутые руки в воздухе и при торможении.
+    // Ноги/руки: цикл толчков на земле, широкая балансировка на перилах и мах руками при wobble.
     const pushing = v.state === 'grounded' && v.speed > 0.3;
     this.strideCycle += d * (pushing ? 2.2 + v.speed * 0.35 : 0);
     const stride = pushing ? Math.sin(this.strideCycle) * clamp01(v.speed / 5) : 0;
-    const legTuck = airborne ? 0.45 : 0;
+    const legTuck = airborne ? 0.45 : grinding ? 0.22 : 0;
     this.legL.rotation.x = damp(this.legL.rotation.x, stride * 0.45 - legTuck, 14, d);
-    this.legR.rotation.x = damp(this.legR.rotation.x, -stride * 0.45 + legTuck * 0.4, 14, d);
-    this.legL.rotation.z = damp(this.legL.rotation.z, braking ? 0.18 : 0.04, 10, d);
-    this.legR.rotation.z = damp(this.legR.rotation.z, braking ? -0.18 : -0.04, 10, d);
+    this.legR.rotation.x = damp(this.legR.rotation.x, -stride * 0.45 + (grinding ? -0.16 : legTuck * 0.4), 14, d);
+    this.legL.rotation.z = damp(this.legL.rotation.z, braking || grinding ? 0.18 : 0.04, 10, d);
+    this.legR.rotation.z = damp(this.legR.rotation.z, braking || grinding ? -0.18 : -0.04, 10, d);
 
-    const armSpread = airborne ? 1.25 : braking ? 1.0 : 0.25 + 0.25 * v.carve;
-    this.armL.rotation.z = damp(this.armL.rotation.z, armSpread, 10, d);
-    this.armR.rotation.z = damp(this.armR.rotation.z, -armSpread, 10, d);
-    this.armL.rotation.x = damp(this.armL.rotation.x, -stride * 0.6, 10, d);
-    this.armR.rotation.x = damp(this.armR.rotation.x, stride * 0.6, 10, d);
+    const armSpread = wobbling
+      ? 1.45 + wobbleWave * 0.45
+      : airborne
+        ? 1.25
+        : grinding
+          ? 1.32
+          : braking
+            ? 1.0
+            : 0.25 + 0.25 * v.carve;
+    this.armL.rotation.z = damp(this.armL.rotation.z, armSpread, 12, d);
+    this.armR.rotation.z = damp(this.armR.rotation.z, -(wobbling ? 1.45 - wobbleWave * 0.45 : armSpread), 12, d);
+    this.armL.rotation.x = damp(this.armL.rotation.x, wobbling ? wobbleWave * 0.7 : -stride * 0.6, 12, d);
+    this.armR.rotation.x = damp(this.armR.rotation.x, wobbling ? -wobbleWave * 0.7 : stride * 0.6, 12, d);
 
     this.updateScarf(v, d);
   }

@@ -23,8 +23,8 @@
   "jumpBufferTime": 0.14,
   "airControl": 0.25,
   "airTurnRate": 2.2,
-  "arenaRadiusX": 22.0,
-  "arenaRadiusZ": 15.0,
+  "arenaRadiusX": 21.1,
+  "arenaRadiusZ": 14.1,
   "wallMomentumKeep": 0.85,
   "wallBounce": 0.25,
   "maxLean": 0.55

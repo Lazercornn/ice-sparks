@@ -1,0 +1,50 @@
+{
+  "baseScores": {
+    "spin180": 100,
+    "spin360": 240,
+    "spin540": 420,
+    "spin720": 650,
+    "spinExtra180": 250,
+    "rampLaunch": 60,
+    "grindEntry": 90,
+    "grindPerMeter": 22,
+    "railTransfer": 140,
+    "carveArc": 45,
+    "hockeyStop": 55
+  },
+  "spinRateDegPerSec": 510,
+  "minSpinConfirmDeg": 135,
+  "landingAssistDeg": 35,
+  "landingAssistRateDegPerSec": 480,
+  "landingWindows": {
+    "perfectMaxDeg": 20,
+    "cleanMaxDeg": 45
+  },
+  "landingModifiers": {
+    "perfectScoreMult": 1.25,
+    "perfectSpeedBoost": 1.15,
+    "cleanScoreMult": 1.0,
+    "sloppyBankMult": 0.7,
+    "sloppySpeedMult": 0.7,
+    "sloppyWobbleSec": 0.35
+  },
+  "staleDecay": [1.0, 0.7, 0.45, 0.25],
+  "combo": {
+    "timeoutSec": 2.6,
+    "carveHoldThreshold": 0.28,
+    "carveTimerDrainRate": 0.2,
+    "brakeTimerDrainRate": 0.15,
+    "carveTrickHoldSec": 0.55,
+    "hockeyStopMinSpeed": 5.0
+  },
+  "grind": {
+    "magnetRadius": 1.1,
+    "magnetMinY": -0.35,
+    "magnetMaxY": 0.9,
+    "maxCaptureVy": 2.2,
+    "snapDurationSec": 0.07,
+    "regrabCooldownSec": 0.25,
+    "minGrindSpeed": 5.6,
+    "cornerBoostPerRad": 0.85
+  }
+}

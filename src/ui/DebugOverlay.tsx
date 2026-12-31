@@ -1,17 +1,20 @@
 import { useEffect, useState } from 'react';
 import { gameBus } from '../core/gameBus';
+import { useGameStore } from '../economy/useGameStore';
 import type { DebugStats } from '../shared/types';
 
 const STATE_LABEL: Record<DebugStats['state'], string> = {
   grounded: 'на льду',
   airborne: 'в воздухе',
   braking: 'торможение',
+  grinding: 'гринд',
 };
 
-/** Dev-оверлей (F9): FPS, draw calls, треугольники, состояние физики. Обновление ~4 Гц. */
+/** Dev-оверлей (F9): FPS, draw calls, треугольники, состояние физики, выдача Искр и хитбоксы. */
 export function DebugOverlay() {
   const [open, setOpen] = useState(false);
   const [stats, setStats] = useState<DebugStats | null>(null);
+  const sparks = useGameStore((s) => s.sparks);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -26,7 +29,6 @@ export function DebugOverlay() {
 
   useEffect(() => {
     if (!open) return;
-    // Копируем объект: движок переиспользует один экземпляр.
     return gameBus.on('debug:stats', (s) => setStats({ ...s }));
   }, [open]);
 
@@ -44,12 +46,14 @@ export function DebugOverlay() {
         ['Coyote', `${stats.coyoteMs.toFixed(0)} мс`],
         ['Буфер прыжка', `${stats.jumpBufferMs.toFixed(0)} мс`],
         ['Комбо', `x${stats.comboMult}`],
+        ['Искры', sparks.toLocaleString('ru-RU')],
+        ['Хитбоксы', stats.hitboxes ? 'вкл' : 'выкл'],
         ['Звук', stats.audio],
       ]
     : [];
 
   return (
-    <div className="absolute right-4 top-4 w-64 rounded-xl border border-white/15 bg-slate-950/75 p-3 font-mono text-xs text-slate-100 shadow-xl backdrop-blur">
+    <div className="absolute right-4 top-4 w-68 rounded-xl border border-white/15 bg-slate-950/80 p-3 font-mono text-xs text-slate-100 shadow-xl backdrop-blur">
       <div className="mb-2 flex items-center justify-between">
         <span className="font-bold text-cyan-300">Отладка (F9)</span>
         <button
@@ -74,6 +78,22 @@ export function DebugOverlay() {
           </tbody>
         </table>
       )}
+      <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-white/10 pt-2">
+        <button
+          type="button"
+          className="rounded bg-amber-500/25 px-2 py-1 text-[11px] text-amber-200 hover:bg-amber-500/35"
+          onClick={() => useGameStore.getState().addSparks(1000)}
+        >
+          +1000 Искр
+        </button>
+        <button
+          type="button"
+          className="rounded bg-cyan-500/25 px-2 py-1 text-[11px] text-cyan-200 hover:bg-cyan-500/35"
+          onClick={() => gameBus.emit('debug:toggleHitboxes', {})}
+        >
+          Хитбоксы и сплайны
+        </button>
+      </div>
     </div>
   );
 }

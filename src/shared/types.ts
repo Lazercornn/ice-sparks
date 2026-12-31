@@ -32,7 +32,9 @@ export interface MoveCommand {
   brake: boolean;
 }
 
-export type SkaterState = 'grounded' | 'airborne' | 'braking';
+export type SkaterState = 'grounded' | 'airborne' | 'braking' | 'grinding';
+
+export type LandingQuality = 'none' | 'perfect' | 'clean' | 'sloppy';
 
 /** Настройки ощущения катания (src/data/physics.json). */
 export interface SkaterTuning {
@@ -67,16 +69,145 @@ export interface SkaterTuning {
   maxLean: number;
 }
 
-/** Быстрые события кадра/физики (Game → UI / Audio). */
+/** Конфигурация трюков, приземлений, гринда и комбо (src/data/tricks.json). */
+export interface TricksConfig {
+  baseScores: {
+    spin180: number;
+    spin360: number;
+    spin540: number;
+    spin720: number;
+    spinExtra180: number;
+    rampLaunch: number;
+    grindEntry: number;
+    grindPerMeter: number;
+    railTransfer: number;
+    carveArc: number;
+    hockeyStop: number;
+  };
+  spinRateDegPerSec: number;
+  minSpinConfirmDeg: number;
+  landingAssistDeg: number;
+  landingAssistRateDegPerSec: number;
+  landingWindows: {
+    perfectMaxDeg: number;
+    cleanMaxDeg: number;
+  };
+  landingModifiers: {
+    perfectScoreMult: number;
+    perfectSpeedBoost: number;
+    cleanScoreMult: number;
+    sloppyBankMult: number;
+    sloppySpeedMult: number;
+    sloppyWobbleSec: number;
+  };
+  staleDecay: readonly number[];
+  combo: {
+    timeoutSec: number;
+    carveHoldThreshold: number;
+    carveTimerDrainRate: number;
+    brakeTimerDrainRate: number;
+    carveTrickHoldSec: number;
+    hockeyStopMinSpeed: number;
+  };
+  grind: {
+    magnetRadius: number;
+    magnetMinY: number;
+    magnetMaxY: number;
+    maxCaptureVy: number;
+    snapDurationSec: number;
+    regrabCooldownSec: number;
+    minGrindSpeed: number;
+    cornerBoostPerRad: number;
+  };
+}
+
+export interface RampSpec {
+  id: string;
+  x: number;
+  z: number;
+  /** Направление заезда/вылета: forward = (sin angle, cos angle). */
+  angle: number;
+  length: number;
+  width: number;
+  height: number;
+  kickVy: number;
+}
+
+export interface RailSpec {
+  id: string;
+  points: readonly Vec3[];
+}
+
+export interface RinkSpec {
+  id: string;
+  name: string;
+  pondRadiusX: number;
+  pondRadiusZ: number;
+  ramps: readonly RampSpec[];
+  rails: readonly RailSpec[];
+}
+
+export interface RinksConfig {
+  rinks: readonly RinkSpec[];
+}
+
+export interface ComboTrickEntry {
+  seq: number;
+  trickId: string;
+  label: string;
+  points: number;
+  isStale: boolean;
+  staleFactor: number;
+  quality: LandingQuality;
+}
+
+export interface ComboTrickPayload {
+  entry: ComboTrickEntry;
+  baseScore: number;
+  multiplier: number;
+  history: readonly ComboTrickEntry[];
+}
+
+export interface ComboTickPayload {
+  active: boolean;
+  baseScore: number;
+  multiplier: number;
+  /** 0..1 — оставшаяся доля таймера комбо. */
+  timerNorm: number;
+  onHold: boolean;
+}
+
+export interface ComboBankedPayload {
+  sparks: number;
+  baseScore: number;
+  multiplier: number;
+  reason: 'clean' | 'sloppy';
+}
+
+export interface ComboGradePayload {
+  seq: number;
+  quality: Exclude<LandingQuality, 'none'>;
+  label: string;
+  sublabel: string;
+}
+
+/** Быстрые события кадра/физики/трюков (Game → UI / Audio). */
 export interface GameEvents {
   'skater:jump': { speed: number };
-  'skater:land': { impact: number };
+  'skater:land': { impact: number; quality: LandingQuality };
   'skater:brakeStart': { speed: number };
   'skater:brakeEnd': { springPush: boolean };
+  'skater:grindStart': { railId: string; speed: number };
+  'skater:spin': { degrees: number };
   'skater:wall': { impact: number };
+  'combo:trick': ComboTrickPayload;
+  'combo:tick': ComboTickPayload;
+  'combo:grade': ComboGradePayload;
+  'combo:banked': ComboBankedPayload;
   'audio:unlocked': { ok: boolean };
   'debug:stats': DebugStats;
   'debug:resetSkater': Record<string, never>;
+  'debug:toggleHitboxes': Record<string, never>;
 }
 
 export interface DebugStats {
@@ -93,5 +224,6 @@ export interface DebugStats {
   jumpBufferMs: number;
   carve: number;
   comboMult: number;
+  hitboxes: boolean;
   audio: string;
 }

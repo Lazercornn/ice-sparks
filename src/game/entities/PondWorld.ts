@@ -52,47 +52,124 @@ function makeRadialTexture(inner: string, outer: string, size = 128): THREE.Canv
 }
 
 function makeIceTexture(): THREE.CanvasTexture {
-  const size = 512;
+  const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d');
   const rnd = mulberry32(7);
   if (ctx) {
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = '#e7f4fc';
     ctx.fillRect(0, 0, size, size);
-    // Мягкие облачка «глубины» льда.
-    for (let i = 0; i < 90; i++) {
+
+    // Помощник бесшовного рисования по тайлу (9 копий по краям).
+    const tiled = (draw: (ox: number, oy: number) => void): void => {
+      for (let ox = -size; ox <= size; ox += size) {
+        for (let oy = -size; oy <= size; oy += size) draw(ox, oy);
+      }
+    };
+
+    // 1. Мягкие облака глубины подлёдной воды.
+    for (let i = 0; i < 110; i++) {
       const x = rnd() * size;
       const y = rnd() * size;
-      const r = 20 + rnd() * 70;
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      const tone = rnd() > 0.5 ? '200,228,245' : '235,248,255';
-      g.addColorStop(0, `rgba(${tone},0.35)`);
-      g.addColorStop(1, `rgba(${tone},0)`);
-      ctx.fillStyle = g;
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+      const r = 36 + rnd() * 110;
+      const dark = rnd() > 0.45;
+      tiled((ox, oy) => {
+        const g = ctx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        g.addColorStop(0, dark ? 'rgba(132,184,218,0.28)' : 'rgba(255,255,255,0.42)');
+        g.addColorStop(1, dark ? 'rgba(132,184,218,0)' : 'rgba(255,255,255,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+      });
     }
-    // Тонкие трещинки.
-    ctx.strokeStyle = 'rgba(160,200,225,0.35)';
-    ctx.lineWidth = 1;
-    for (let i = 0; i < 26; i++) {
+
+    // 2. Лёгкие дуги старых следов коньков (ориентиры скорости по всему пруду).
+    ctx.lineWidth = 1.25;
+    for (let i = 0; i < 75; i++) {
+      const cx = rnd() * size;
+      const cy = rnd() * size;
+      const rad = 60 + rnd() * 160;
+      const a0 = rnd() * Math.PI * 2;
+      const span = 0.25 + rnd() * 0.55;
+      const alpha = 0.14 + rnd() * 0.16;
+      tiled((ox, oy) => {
+        ctx.strokeStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(cx + ox, cy + oy, rad, a0, a0 + span);
+        ctx.stroke();
+      });
+    }
+
+    // 3. Мягкие снежные пятна-позёмка на поверхности льда.
+    for (let i = 0; i < 85; i++) {
+      const x = rnd() * size;
+      const y = rnd() * size;
+      const rx = 14 + rnd() * 38;
+      const ry = 8 + rnd() * 20;
+      const rot = rnd() * Math.PI;
+      const alpha = 0.28 + rnd() * 0.28;
+      tiled((ox, oy) => {
+        ctx.save();
+        ctx.translate(x + ox, y + oy);
+        ctx.rotate(rot);
+        ctx.scale(1, ry / rx);
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+        g.addColorStop(0, `rgba(255,255,255,${alpha.toFixed(3)})`);
+        g.addColorStop(0.55, `rgba(244,250,255,${(alpha * 0.55).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(244,250,255,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
+        ctx.restore();
+      });
+    }
+
+    // 4. Тонкие морозные трещины с двойной гранью (тень + светлый блик).
+    for (let i = 0; i < 48; i++) {
+      const pts: [number, number][] = [];
       let x = rnd() * size;
       let y = rnd() * size;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      const segs = 3 + Math.floor(rnd() * 4);
+      let ang = rnd() * Math.PI * 2;
+      pts.push([x, y]);
+      const segs = 4 + Math.floor(rnd() * 5);
       for (let s = 0; s < segs; s++) {
-        x += (rnd() - 0.5) * 60;
-        y += (rnd() - 0.5) * 60;
-        ctx.lineTo(x, y);
+        ang += (rnd() - 0.5) * 0.9;
+        const len = 18 + rnd() * 42;
+        x += Math.cos(ang) * len;
+        y += Math.sin(ang) * len;
+        pts.push([x, y]);
       }
-      ctx.stroke();
+      tiled((ox, oy) => {
+        ctx.strokeStyle = 'rgba(105,158,194,0.42)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        pts.forEach(([px, py], idx) => (idx === 0 ? ctx.moveTo(px + ox, py + oy) : ctx.lineTo(px + ox, py + oy)));
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(255,255,255,0.48)';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        pts.forEach(([px, py], idx) =>
+          idx === 0 ? ctx.moveTo(px + ox + 1.1, py + oy + 1.1) : ctx.lineTo(px + ox + 1.1, py + oy + 1.1),
+        );
+        ctx.stroke();
+      });
+    }
+
+    // 5. Мелкие искрящиеся блики кристаллов льда.
+    for (let i = 0; i < 240; i++) {
+      const x = rnd() * size;
+      const y = rnd() * size;
+      const r = 1.1 + rnd() * 2.0;
+      ctx.fillStyle = rnd() > 0.35 ? 'rgba(255,255,255,0.65)' : 'rgba(170,218,245,0.5)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 2);
+  tex.repeat.set(4, 3);
   tex.anisotropy = 4;
   return tex;
 }

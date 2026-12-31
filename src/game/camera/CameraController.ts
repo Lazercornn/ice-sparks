@@ -41,7 +41,16 @@ export class CameraController {
     this.apply();
   }
 
-  update(dt: number, x: number, y: number, z: number, vx: number, vz: number, maxSpeed: number): void {
+  update(
+    dt: number,
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vz: number,
+    maxSpeed: number,
+    grinding = false,
+  ): void {
     const d = Math.min(dt, 0.05);
     this.time += d;
     const speed = Math.hypot(vx, vz);
@@ -60,12 +69,13 @@ export class CameraController {
     this.focusZ = damp(this.focusZ, z, 6, d);
     this.focusY = damp(this.focusY, y * 0.35, 4, d);
 
-    // Динамический FOV и отъезд: скорость + высота прыжка.
+    // Динамический FOV и отъезд: скорость + высота прыжка; во время гринда — лёгкое приближение (-6%).
     const speedK = clamp01((speed - maxSpeed * 0.55) / (maxSpeed * 0.5));
-    const airK = clamp01(y / 1.6);
+    const airK = grinding ? 0 : clamp01(y / 1.6);
     const k = Math.max(speedK, airK);
-    this.fov = damp(this.fov, BASE_FOV + (MAX_FOV - BASE_FOV) * k, 3, d);
-    this.distMul = damp(this.distMul, 1 + 0.12 * k, 3, d);
+    const targetDistMul = grinding ? 0.94 : 1 + 0.12 * k;
+    this.fov = damp(this.fov, BASE_FOV + (MAX_FOV - BASE_FOV) * (grinding ? speedK * 0.6 : k), 3, d);
+    this.distMul = damp(this.distMul, targetDistMul, 3.5, d);
     this.apply();
   }
 
