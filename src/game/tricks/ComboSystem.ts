@@ -152,6 +152,7 @@ export class ComboSystem {
       baseScore: this.baseScore,
       multiplier: this.multiplier,
       history: this.historyList.slice(),
+      totalTricks: this.stepCount,
     };
   }
 
@@ -187,6 +188,7 @@ export class ComboSystem {
       baseScore: this.baseScore,
       multiplier: this.multiplier,
       history: this.historyList.slice(),
+      totalTricks: this.stepCount,
     };
   }
 

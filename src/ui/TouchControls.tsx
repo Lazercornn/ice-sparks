@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { touchInput } from '../core/InputManager';
 import { useGameStore } from '../economy/useGameStore';
+import { useViewportMode } from './useViewportMode';
 
 const STICK_MAX_RADIUS = 52;
 
@@ -54,11 +55,12 @@ export function useIsTouchDevice(): boolean {
 
 /**
  * Мобильное управление (показывается только на touch-устройствах):
- * - Слева: плавающий виртуальный джойстик (движение, карвинг, вращение в воздухе; обновляется через DOM-refs без ре-рендеров).
- * - Справа снизу: две крупные полупрозрачные кнопки — «Тормоз» и «Прыжок».
+ * - Слева: плавающий виртуальный джойстик строго ниже верхнего HUD и с учётом safe-area-inset.
+ * - Справа снизу: две крупные полупрозрачные кнопки — «Тормоз» и «Прыжок» (компактнее в ландшафте max-height: 500px).
  */
 export function TouchControls() {
   const isTouch = useIsTouchDevice();
+  const mode = useViewportMode();
   const gameStarted = useGameStore((s) => s.gameStarted);
   const paused = useGameStore((s) => s.paused);
   const shopOpen = useGameStore((s) => s.shopOpen);
@@ -78,6 +80,7 @@ export function TouchControls() {
   const brakePointerId = useRef<number | null>(null);
 
   const visible = isTouch && gameStarted && !paused && !shopOpen && !prestigeModalOpen;
+  const isLandscape = mode === 'landscape';
 
   useEffect(() => {
     if (!visible) {
@@ -111,7 +114,6 @@ export function TouchControls() {
     if (floatingKnobRef.current) {
       floatingKnobRef.current.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0)`;
     }
-    // На экране ось Y направлена вниз, в игре moveY > 0 — движение вперёд (на север).
     touchInput.setStick(kx / STICK_MAX_RADIUS, -ky / STICK_MAX_RADIUS);
   };
 
@@ -123,13 +125,18 @@ export function TouchControls() {
     if (idleHintRef.current) idleHintRef.current.style.opacity = '1';
   };
 
+  const leftZoneTop = isLandscape
+    ? 'calc(env(safe-area-inset-top, 0px) + 42px)'
+    : 'calc(env(safe-area-inset-top, 0px) + 114px)';
+
   return (
     <div className="pointer-events-none absolute inset-0 z-20 touch-none select-none" data-testid="touch-controls">
-      {/* Левая сенсорная зона: плавающий виртуальный джойстик */}
+      {/* Левая сенсорная зона: плавающий виртуальный джойстик (строго ниже верхнего HUD) */}
       <div
         ref={leftZoneRef}
         data-testid="touch-joystick-zone"
-        className="pointer-events-auto absolute bottom-0 left-0 top-16 w-[52%] touch-none select-none"
+        style={{ top: leftZoneTop }}
+        className="pointer-events-auto absolute bottom-0 left-0 w-[50%] touch-none select-none"
         onPointerDown={(e) => {
           if (stickPointerId.current !== null) return;
           e.preventDefault();
@@ -169,33 +176,45 @@ export function TouchControls() {
           if (stickPointerId.current !== null) resetStickVisual();
         }}
       >
-        {/* Ненавязчивый ориентир в покое */}
+        {/* Ненавязчивый ориентир в покое с учётом выреза экрана iPhone */}
         <div
           ref={idleHintRef}
-          className="pointer-events-none absolute bottom-6 left-6 flex h-26 w-26 items-center justify-center rounded-full border border-white/25 bg-slate-950/25 backdrop-blur-xs transition-opacity duration-150"
+          style={{
+            left: 'calc(env(safe-area-inset-left, 0px) + 16px)',
+            bottom: 'calc(env(safe-area-inset-bottom, 0px) + 16px)',
+          }}
+          className={`pointer-events-none absolute flex items-center justify-center rounded-full border border-white/25 bg-slate-950/25 backdrop-blur-xs transition-opacity duration-150 ${
+            isLandscape ? 'h-20 w-20' : 'h-24 w-24'
+          }`}
         >
-          <div className="h-10 w-10 rounded-full border border-white/40 bg-white/20 shadow-inner" />
+          <div
+            className={`rounded-full border border-white/40 bg-white/20 shadow-inner ${
+              isLandscape ? 'h-8 w-8' : 'h-10 w-10'
+            }`}
+          />
         </div>
 
         {/* Активный плавающий джойстик в точке касания пальца */}
         <div
           ref={floatingBaseRef}
           style={{ opacity: 0, left: '72px', top: '72px' }}
-          className="pointer-events-none absolute flex h-28 w-28 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-cyan-200/55 bg-slate-950/35 shadow-[0_0_24px_rgba(56,189,248,0.28)] backdrop-blur-sm transition-opacity duration-75"
+          className="pointer-events-none absolute flex h-26 w-26 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-cyan-200/55 bg-slate-950/35 shadow-[0_0_24px_rgba(56,189,248,0.28)] backdrop-blur-sm transition-opacity duration-75"
         >
           <div
             ref={floatingKnobRef}
-            className="h-12 w-12 rounded-full border border-white/75 bg-gradient-to-b from-white/75 to-cyan-200/60 shadow-lg"
+            className="h-11 w-11 rounded-full border border-white/75 bg-gradient-to-b from-white/75 to-cyan-200/60 shadow-lg"
           />
         </div>
       </div>
 
-      {/* Правый нижний угол: две крупные полупрозрачные кнопки — Тормоз и Прыжок */}
+      {/* Правый нижний угол: кнопки Тормоз и Прыжок с учётом safe-area-inset */}
       <div
-        className="pointer-events-auto absolute bottom-5 right-4 flex items-end gap-3.5 sm:bottom-6 sm:right-6"
+        className="pointer-events-auto absolute flex items-end gap-3"
         style={{
-          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-          paddingRight: 'env(safe-area-inset-right, 0px)',
+          bottom: isLandscape
+            ? 'calc(env(safe-area-inset-bottom, 0px) + 12px)'
+            : 'calc(env(safe-area-inset-bottom, 0px) + 18px)',
+          right: 'calc(env(safe-area-inset-right, 0px) + 14px)',
         }}
       >
         <button
@@ -225,13 +244,15 @@ export function TouchControls() {
             setBrakeActive(false);
             touchInput.setBrake(false);
           }}
-          className={`flex h-17 w-17 touch-none flex-col items-center justify-center rounded-full border-2 text-xs font-extrabold text-white shadow-xl backdrop-blur-md transition-transform ${
+          className={`flex touch-none flex-col items-center justify-center rounded-full border-2 font-extrabold text-white shadow-xl backdrop-blur-md transition-transform ${
+            isLandscape ? 'h-15 w-15 text-[10px]' : 'h-16 w-16 text-[11px]'
+          } ${
             brakeActive
               ? 'scale-95 border-cyan-200 bg-cyan-400/45 shadow-[0_0_22px_rgba(34,211,238,0.5)]'
               : 'border-white/35 bg-slate-950/45'
           }`}
         >
-          <span className="text-[11px] tracking-wide">Тормоз</span>
+          <span className="tracking-wide">Тормоз</span>
         </button>
 
         <button
@@ -261,7 +282,9 @@ export function TouchControls() {
             setJumpActive(false);
             touchInput.releaseJump();
           }}
-          className={`flex h-22 w-22 touch-none flex-col items-center justify-center rounded-full border-2 text-sm font-black text-white shadow-2xl backdrop-blur-md transition-transform ${
+          className={`flex touch-none flex-col items-center justify-center rounded-full border-2 font-black text-white shadow-2xl backdrop-blur-md transition-transform ${
+            isLandscape ? 'h-19 w-19 text-xs' : 'h-21 w-21 text-sm'
+          } ${
             jumpActive
               ? 'scale-95 border-amber-200 bg-amber-400/55 text-slate-950 shadow-[0_0_28px_rgba(251,191,36,0.65)]'
               : 'border-amber-200/65 bg-amber-400/28'

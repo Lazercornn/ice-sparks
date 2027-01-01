@@ -125,6 +125,44 @@ export function DebugOverlay() {
         </button>
         <button
           type="button"
+          className="rounded bg-violet-500/25 px-2 py-1 text-[11px] text-violet-200 hover:bg-violet-500/40"
+          onClick={() => {
+            const demoTricks = [
+              { seq: 901, trickId: 'ramp', label: 'Трамплин', points: 14, isStale: false, staleFactor: 1, quality: 'none' as const },
+              { seq: 902, trickId: 'spin360', label: 'Вращение 360°', points: 60, isStale: false, staleFactor: 1, quality: 'perfect' as const },
+              { seq: 903, trickId: 'grind', label: 'Изогнутые перила', points: 32, isStale: false, staleFactor: 1, quality: 'clean' as const },
+              { seq: 904, trickId: 'carve', label: 'Глубокая дуга', points: 18, isStale: true, staleFactor: 0.7, quality: 'none' as const },
+            ];
+            gameBus.emit('combo:trick', {
+              entry: demoTricks[3]!,
+              baseScore: 124,
+              multiplier: 4,
+              history: demoTricks,
+              totalTricks: 4,
+            });
+            gameBus.emit('combo:tick', {
+              active: true,
+              baseScore: 124,
+              multiplier: 4,
+              timerNorm: 0.74,
+              onHold: false,
+              inLightZone: true,
+              cometBoostSec: 0,
+              incomeMultiplier: 1.4,
+            });
+            gameBus.emit('combo:grade', {
+              seq: Date.now(),
+              quality: 'sloppy',
+              label: 'Криво!',
+              sublabel: 'Авто-банк ×0.7',
+              durationMs: 12000,
+            });
+          }}
+        >
+          Тест HUD: комбо + Криво!
+        </button>
+        <button
+          type="button"
           className="rounded bg-rose-500/25 px-2 py-1 text-[11px] text-rose-200 hover:bg-rose-500/40"
           onClick={() => useGameStore.getState().resetProgress()}
         >

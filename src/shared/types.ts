@@ -272,6 +272,7 @@ export interface ComboTrickPayload {
   baseScore: number;
   multiplier: number;
   history: readonly ComboTrickEntry[];
+  totalTricks?: number;
 }
 
 export interface ComboTickPayload {
@@ -299,6 +300,7 @@ export interface ComboGradePayload {
   quality: Exclude<LandingQuality, 'none'>;
   label: string;
   sublabel: string;
+  durationMs?: number;
 }
 
 export interface CometHudState {
