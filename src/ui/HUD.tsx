@@ -11,6 +11,7 @@ import { findNextQuickBuy } from '../economy/ProgressionService';
 import { useGameStore } from '../economy/useGameStore';
 import { clamp } from '../shared/math';
 import type { SaveDataV1 } from '../shared/types';
+import { useIsTouchDevice } from './TouchControls';
 
 function Keycap({ children }: { children: string }) {
   return (
@@ -22,9 +23,11 @@ function Keycap({ children }: { children: string }) {
 
 /**
  * Основной HUD: баланс Искр, статус Престижа «Звёздный лёд», краевой индикатор «Ледяной кометы»
- * (через DOM-refs без 60 FPS ре-рендеров), кнопки Магазина, Быстрой покупки [B/E] и Паузы [Esc].
+ * (через DOM-refs без 60 FPS ре-рендеров), кнопки Магазина, Быстрой покупки и Паузы.
+ * Адаптирован под узкие и горизонтальные экраны смартфонов.
  */
 export function HUD() {
+  const isTouch = useIsTouchDevice();
   const gameStarted = useGameStore((s) => s.gameStarted);
   const sparks = useGameStore((s) => s.sparks);
   const bestCombo = useGameStore((s) => s.bestCombo);
@@ -36,6 +39,8 @@ export function HUD() {
   const collectedOrbs = useGameStore((s) => s.collectedOrbs);
   const soundVolume = useGameStore((s) => s.soundVolume);
   const soundMuted = useGameStore((s) => s.soundMuted);
+  const musicVolume = useGameStore((s) => s.musicVolume);
+  const musicMuted = useGameStore((s) => s.musicMuted);
 
   const shopOpen = useGameStore((s) => s.shopOpen);
   const toggleShop = useGameStore((s) => s.toggleShop);
@@ -98,12 +103,12 @@ export function HUD() {
               }
             } else {
               pill.style.left = '50%';
-              pill.style.top = '88%';
+              pill.style.top = '82%';
               if (cometArrowRef.current) {
                 cometArrowRef.current.style.display = 'none';
               }
               if (cometTextRef.current) {
-                cometTextRef.current.textContent = `☄ Зона кометы (${Math.ceil(ch.timeLeft)}с) — прыгни внутри круга!`;
+                cometTextRef.current.textContent = `☄ Зона кометы (${Math.ceil(ch.timeLeft)}с) — прыгни в круге!`;
               }
             }
           } else {
@@ -189,12 +194,16 @@ export function HUD() {
     learnedSpin,
     soundVolume,
     soundMuted,
+    musicVolume,
+    musicMuted,
   };
   const quickBuy = findNextQuickBuy(snap);
 
   let microGoal = 'Прокатись по дуге впереди и собери стартовые Искры';
   if (collectedOrbs.length >= 3 && unlockedSlots.length === 0) {
-    microGoal = 'Нажми [B] или открой Магазин, чтобы зажечь Первый фонарь или улучшить коньки';
+    microGoal = isTouch
+      ? 'Открой Магазин, чтобы зажечь Первый фонарь или улучшить коньки'
+      : 'Нажми [B] или открой Магазин, чтобы зажечь Первый фонарь или улучшить коньки';
   } else if (unlockedSlots.length > 0 && unlockedSlots.length < 2) {
     microGoal = 'Накопи 180 Искр на Деревянный трамплин для прыжков 360°';
   } else if (unlockedSlots.length >= 2 && progressPct < 100) {
@@ -206,38 +215,38 @@ export function HUD() {
   return (
     <div className="pointer-events-none absolute inset-0 select-none">
       {/* Левый верхний блок: название, баланс Искр, статус Престижа и микро-цель */}
-      <div className="absolute left-5 top-4 flex max-w-xs flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-lg font-extrabold tracking-wide text-white drop-shadow-[0_2px_6px_rgba(20,30,60,0.6)]">
+      <div className="absolute left-2.5 top-2.5 flex max-w-52 flex-col gap-1.5 sm:left-5 sm:top-4 sm:max-w-xs sm:gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <span className="hidden text-lg font-extrabold tracking-wide text-white drop-shadow-[0_2px_6px_rgba(20,30,60,0.6)] lg:inline">
             Ледяные Искры
           </span>
-          <span className="rounded-full border border-white/25 bg-slate-950/45 px-2.5 py-0.5 text-xs font-bold text-amber-200 backdrop-blur-sm">
+          <span className="rounded-full border border-white/25 bg-slate-950/50 px-2 py-0.5 text-[11px] font-bold text-amber-200 backdrop-blur-sm sm:px-2.5 sm:text-xs">
             {rink.name} · {progressPct}%
           </span>
           {prestigeLevel > 0 && (
-            <span className="rounded-full border border-emerald-300/50 bg-emerald-500/20 px-2.5 py-0.5 text-xs font-extrabold text-emerald-200 backdrop-blur-sm">
-              ★ Звёздный лёд ×{calcPrestigeMultiplier(prestigeLevel)}
+            <span className="rounded-full border border-emerald-300/50 bg-emerald-500/20 px-2 py-0.5 text-[11px] font-extrabold text-emerald-200 backdrop-blur-sm sm:px-2.5 sm:text-xs">
+              ★ ×{calcPrestigeMultiplier(prestigeLevel)}
             </span>
           )}
         </div>
 
-        <div className="inline-flex items-center gap-3 rounded-2xl border border-white/20 bg-slate-950/50 px-4 py-2 text-white shadow-lg backdrop-blur-md">
-          <span className="text-xl leading-none text-amber-300">✦</span>
+        <div className="inline-flex w-fit items-center gap-2 rounded-2xl border border-white/20 bg-slate-950/55 px-3 py-1.5 text-white shadow-lg backdrop-blur-md sm:gap-3 sm:px-4 sm:py-2">
+          <span className="text-base leading-none text-amber-300 sm:text-xl">✦</span>
           <div className="flex flex-col">
-            <div className="flex items-baseline gap-2">
-              <span className="text-xl font-black leading-tight tabular-nums">
+            <div className="flex items-baseline gap-1.5 sm:gap-2">
+              <span className="text-base font-black leading-tight tabular-nums sm:text-xl">
                 {sparks.toLocaleString('ru-RU')}
               </span>
-              <span className="text-xs font-bold text-amber-300">×{incomeMult.toFixed(1)}</span>
-              {passive > 0 && <span className="text-[11px] text-emerald-300">+{passive}/с</span>}
+              <span className="text-[11px] font-bold text-amber-300 sm:text-xs">×{incomeMult.toFixed(1)}</span>
+              {passive > 0 && <span className="text-[10px] text-emerald-300 sm:text-[11px]">+{passive}/с</span>}
             </div>
-            <span className="text-[11px] font-medium text-slate-300">
+            <span className="hidden text-[11px] font-medium text-slate-300 sm:inline">
               Искр{bestCombo > 0 ? ` · рекорд ${bestCombo.toLocaleString('ru-RU')}` : ''}
             </span>
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/15 bg-slate-950/40 px-3 py-1.5 text-xs text-slate-100 backdrop-blur-sm">
+        <div className="hidden rounded-xl border border-white/15 bg-slate-950/40 px-3 py-1.5 text-xs text-slate-100 backdrop-blur-sm sm:block [@media(max-height:440px)]:hidden">
           {microGoal}
         </div>
 
@@ -245,7 +254,7 @@ export function HUD() {
         <div
           ref={cometBoostRef}
           style={{ opacity: 0 }}
-          className="inline-flex w-fit items-center gap-1.5 rounded-full border border-cyan-300/70 bg-cyan-500/25 px-3 py-1 text-xs font-extrabold text-cyan-100 shadow-lg backdrop-blur-md transition-opacity duration-150"
+          className="inline-flex w-fit items-center gap-1.5 rounded-full border border-cyan-300/70 bg-cyan-500/25 px-2.5 py-0.5 text-[11px] font-extrabold text-cyan-100 shadow-lg backdrop-blur-md transition-opacity duration-150 sm:px-3 sm:py-1 sm:text-xs"
         >
           <span ref={cometBoostTextRef}>☄ Буст кометы +2×</span>
         </div>
@@ -254,8 +263,8 @@ export function HUD() {
       {/* Краевой/экранный индикатор «Ледяной кометы» (обновляется через ref без ре-рендеров) */}
       <div
         ref={cometPillRef}
-        style={{ opacity: 0, left: '50%', top: '88%' }}
-        className="absolute z-20 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-full border border-cyan-300/80 bg-slate-950/75 px-3.5 py-1.5 text-xs font-extrabold text-cyan-100 shadow-[0_0_20px_rgba(34,211,238,0.45)] backdrop-blur-md transition-opacity duration-150"
+        style={{ opacity: 0, left: '50%', top: '82%' }}
+        className="absolute z-20 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 rounded-full border border-cyan-300/80 bg-slate-950/75 px-3 py-1 text-[11px] font-extrabold text-cyan-100 shadow-[0_0_20px_rgba(34,211,238,0.45)] backdrop-blur-md transition-opacity duration-150 sm:gap-2 sm:px-3.5 sm:py-1.5 sm:text-xs"
       >
         <span ref={cometTextRef}>☄ Комета</span>
         <span ref={cometArrowRef} className="text-sm leading-none text-amber-300">
@@ -263,33 +272,33 @@ export function HUD() {
         </span>
       </div>
 
-      {/* Правый верхний блок (когда магазин закрыт): Магазин [Tab], Пауза [Esc], Быстрая покупка [B] */}
+      {/* Правый верхний блок (когда магазин закрыт): Пауза, Магазин и Быстрая покупка */}
       {!shopOpen && (
-        <div className="pointer-events-auto absolute right-5 top-4 flex flex-col items-end gap-2">
-          <div className="flex items-center gap-2">
+        <div className="pointer-events-auto absolute right-2.5 top-2.5 flex flex-col items-end gap-1.5 sm:right-5 sm:top-4 sm:gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => togglePaused()}
               aria-label="Пауза"
-              className="flex items-center gap-1.5 rounded-2xl border border-white/25 bg-slate-950/55 px-3 py-2.5 text-xs font-bold text-slate-100 shadow-xl backdrop-blur-md transition hover:bg-slate-950/75"
+              className="flex items-center gap-1.5 rounded-2xl border border-white/25 bg-slate-950/60 px-3 py-2 text-xs font-bold text-slate-100 shadow-xl backdrop-blur-md transition hover:bg-slate-950/80 sm:py-2.5"
             >
               <span>Пауза</span>
-              <Keycap>Esc</Keycap>
+              {!isTouch && <Keycap>Esc</Keycap>}
             </button>
 
             <button
               type="button"
               onClick={() => toggleShop()}
-              className={`flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-sm font-extrabold text-white shadow-xl backdrop-blur-md transition ${
+              className={`flex items-center gap-1.5 rounded-2xl border px-3.5 py-2 text-xs font-extrabold text-white shadow-xl backdrop-blur-md transition sm:gap-2 sm:px-4 sm:py-2.5 sm:text-sm ${
                 progressPct === 100
                   ? 'animate-pulse border-emerald-300/85 bg-emerald-500/35 hover:bg-emerald-500/45'
                   : quickBuy?.affordable
                     ? 'animate-pulse border-amber-300/80 bg-amber-500/35 hover:bg-amber-500/45'
-                    : 'border-white/25 bg-slate-950/55 hover:bg-slate-950/70'
+                    : 'border-white/25 bg-slate-950/60 hover:bg-slate-950/75'
               }`}
             >
               <span>Магазин</span>
-              <Keycap>Tab</Keycap>
+              {!isTouch && <Keycap>Tab</Keycap>}
             </button>
           </div>
 
@@ -298,63 +307,65 @@ export function HUD() {
               type="button"
               disabled={!quickBuy.affordable}
               onClick={() => quickBuyNext()}
-              className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold shadow-lg backdrop-blur-md transition ${
+              className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold shadow-lg backdrop-blur-md transition sm:gap-2 sm:px-3 sm:text-xs ${
                 quickBuy.affordable
-                  ? 'border-amber-300/70 bg-slate-950/65 text-amber-200 hover:bg-slate-900/80'
-                  : 'cursor-not-allowed border-white/15 bg-slate-950/40 text-slate-400'
+                  ? 'border-amber-300/70 bg-slate-950/70 text-amber-200 hover:bg-slate-900/85'
+                  : 'cursor-not-allowed border-white/15 bg-slate-950/45 text-slate-400'
               }`}
             >
-              <Keycap>B</Keycap>
-              <span className="max-w-44 truncate">{quickBuy.name}</span>
+              {!isTouch && <Keycap>B</Keycap>}
+              <span className="max-w-32 truncate sm:max-w-44">{quickBuy.name}</span>
               <span className="tabular-nums">✦ {quickBuy.cost.toLocaleString('ru-RU')}</span>
             </button>
           )}
         </div>
       )}
 
-      {!audioUnlocked && (
+      {!isTouch && !audioUnlocked && (
         <div className="absolute bottom-18 left-1/2 -translate-x-1/2 rounded-full bg-slate-900/45 px-4 py-1 text-xs text-white/90 backdrop-blur-sm">
           Нажмите любую клавишу, чтобы включить звук
         </div>
       )}
 
-      {/* Нижняя строка самоисчезающих подсказок */}
-      <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 flex-wrap items-center justify-center gap-x-4 gap-y-1.5 rounded-2xl bg-slate-950/40 px-4 py-2 text-xs text-white/90 backdrop-blur-sm">
-        <span className="flex items-center gap-1">
-          <Keycap>W</Keycap>
-          <Keycap>A</Keycap>
-          <Keycap>S</Keycap>
-          <Keycap>D</Keycap>
-          <span className="ml-1">катиться</span>
-        </span>
-        {learnedJump < 2 && (
+      {/* Нижняя строка самоисчезающих клавиатурных подсказок (скрыта на сенсорных экранах) */}
+      {!isTouch && (
+        <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 flex-wrap items-center justify-center gap-x-4 gap-y-1.5 rounded-2xl bg-slate-950/40 px-4 py-2 text-xs text-white/90 backdrop-blur-sm">
           <span className="flex items-center gap-1">
-            <Keycap>Пробел</Keycap>
-            <span>прыжок / гринд</span>
+            <Keycap>W</Keycap>
+            <Keycap>A</Keycap>
+            <Keycap>S</Keycap>
+            <Keycap>D</Keycap>
+            <span className="ml-1">катиться</span>
           </span>
-        )}
-        {learnedSpin < 2 && (
-          <span className="flex items-center gap-1">
-            <Keycap>Q</Keycap>
-            <Keycap>E</Keycap>
-            <span>или A/D — вращение</span>
+          {learnedJump < 2 && (
+            <span className="flex items-center gap-1">
+              <Keycap>Пробел</Keycap>
+              <span>прыжок / гринд</span>
+            </span>
+          )}
+          {learnedSpin < 2 && (
+            <span className="flex items-center gap-1">
+              <Keycap>Q</Keycap>
+              <Keycap>E</Keycap>
+              <span>или A/D — вращение</span>
+            </span>
+          )}
+          {learnedBrake < 2 && (
+            <span className="flex items-center gap-1">
+              <Keycap>Shift</Keycap>
+              <span>торможение</span>
+            </span>
+          )}
+          <span className="flex items-center gap-1 text-white/65">
+            <Keycap>B</Keycap>
+            <span>покупка</span>
           </span>
-        )}
-        {learnedBrake < 2 && (
-          <span className="flex items-center gap-1">
-            <Keycap>Shift</Keycap>
-            <span>торможение</span>
+          <span className="flex items-center gap-1 text-white/65">
+            <Keycap>Esc</Keycap>
+            <span>пауза</span>
           </span>
-        )}
-        <span className="flex items-center gap-1 text-white/65">
-          <Keycap>B</Keycap>
-          <span>покупка</span>
-        </span>
-        <span className="flex items-center gap-1 text-white/65">
-          <Keycap>Esc</Keycap>
-          <span>пауза</span>
-        </span>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -12,6 +12,7 @@ import {
 import { canActivatePrestige, findNextQuickBuy } from '../economy/ProgressionService';
 import { useGameStore } from '../economy/useGameStore';
 import type { SaveDataV1, UpgradeSpec } from '../shared/types';
+import { useIsTouchDevice } from './TouchControls';
 
 type ShopTab = 'upgrades' | 'skates' | 'rink';
 
@@ -24,11 +25,14 @@ function formatUpgradeEffect(spec: UpgradeSpec, level: number): string {
 }
 
 /**
- * Полупрозрачная боковая панель «Живого магазина» (glassmorphism) поверх живого 3D-катка.
- * На 100% застройки открывает кнопку Престижа — «Звёздный лёд».
+ * Полупрозрачная панель «Живого магазина» (glassmorphism) поверх живого 3D-катка:
+ * - На узких портретных смартфонах (< 640px) открывается как аккуратная нижняя шторка (56% высоты),
+ *   оставляя верхнюю половину пруда и pop-in объектов полностью открытыми.
+ * - На горизонтальных смартфонах и ПК открывается как компактная правая боковая панель с крупной кнопкой «✕ Закрыть».
  */
 export function ShopDrawer() {
   const [tab, setTab] = useState<ShopTab>('rink');
+  const isTouch = useIsTouchDevice();
 
   const gameStarted = useGameStore((s) => s.gameStarted);
   const paused = useGameStore((s) => s.paused);
@@ -49,6 +53,8 @@ export function ShopDrawer() {
   const learnedSpin = useGameStore((s) => s.learnedSpin);
   const soundVolume = useGameStore((s) => s.soundVolume);
   const soundMuted = useGameStore((s) => s.soundMuted);
+  const musicVolume = useGameStore((s) => s.musicVolume);
+  const musicMuted = useGameStore((s) => s.musicMuted);
 
   const buyUpgrade = useGameStore((s) => s.buyUpgrade);
   const buyOrEquipSkate = useGameStore((s) => s.buyOrEquipSkate);
@@ -77,35 +83,40 @@ export function ShopDrawer() {
     learnedSpin,
     soundVolume,
     soundMuted,
+    musicVolume,
+    musicMuted,
   };
   const quickBuy = findNextQuickBuy(snap);
   const prestigeReady = canActivatePrestige(snap);
 
   return (
-    <aside className="pointer-events-auto absolute bottom-4 right-4 top-4 z-30 flex w-92 flex-col overflow-hidden rounded-3xl border border-white/20 bg-slate-950/65 text-white shadow-2xl backdrop-blur-xl">
+    <aside className="pointer-events-auto absolute inset-x-2.5 bottom-2.5 z-30 flex h-[56dvh] flex-col overflow-hidden rounded-3xl border border-white/20 bg-slate-950/72 text-white shadow-2xl backdrop-blur-xl sm:inset-x-auto sm:bottom-2.5 sm:right-2.5 sm:top-2.5 sm:h-auto sm:w-80 md:bottom-4 md:right-4 md:top-4 md:w-92">
       {/* Шапка магазина */}
-      <div className="border-b border-white/15 px-4 pb-3 pt-3.5">
-        <div className="flex items-center justify-between">
-          <div>
+      <div className="border-b border-white/15 px-3.5 pb-2.5 pt-3 sm:px-4 sm:pb-3 sm:pt-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="text-base font-extrabold tracking-wide text-white">Мастерская праздника</h2>
+              <h2 className="truncate text-sm font-extrabold tracking-wide text-white sm:text-base">
+                Мастерская праздника
+              </h2>
               {prestigeLevel > 0 && (
-                <span className="rounded-full border border-emerald-300/40 bg-emerald-400/15 px-2 py-0.5 text-[10px] font-extrabold text-emerald-200">
+                <span className="shrink-0 rounded-full border border-emerald-300/40 bg-emerald-400/15 px-2 py-0.5 text-[10px] font-extrabold text-emerald-200">
                   ★ Ур. {prestigeLevel}
                 </span>
               )}
             </div>
             <p className="text-[11px] text-slate-300">
-              Доход трюков <span className="font-bold text-amber-300">×{incomeMult.toFixed(2)}</span>
+              Доход <span className="font-bold text-amber-300">×{incomeMult.toFixed(2)}</span>
               {passive > 0 ? ` · уют +${passive}/с` : ''}
             </p>
           </div>
           <button
             type="button"
             onClick={() => setShopOpen(false)}
-            className="rounded-xl border border-white/15 bg-white/10 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-white/20"
+            aria-label="Закрыть магазин"
+            className="shrink-0 rounded-xl border border-white/25 bg-white/15 px-3.5 py-2 text-xs font-extrabold text-white shadow hover:bg-white/25 active:scale-95"
           >
-            Закрыть
+            ✕ Закрыть
           </button>
         </div>
 
@@ -114,13 +125,13 @@ export function ShopDrawer() {
           <button
             type="button"
             onClick={() => setPrestigeModalOpen(true)}
-            className="mt-2.5 flex w-full items-center justify-between rounded-xl border border-emerald-300/75 bg-gradient-to-r from-emerald-500/30 via-teal-400/25 to-cyan-400/30 px-3 py-2 text-left text-xs text-emerald-100 shadow-lg transition hover:brightness-110"
+            className="mt-2 flex w-full items-center justify-between rounded-xl border border-emerald-300/75 bg-gradient-to-r from-emerald-500/30 via-teal-400/25 to-cyan-400/30 px-3 py-1.5 text-left text-xs text-emerald-100 shadow-lg transition hover:brightness-110"
           >
-            <div>
+            <div className="min-w-0 pr-2">
               <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-200">
                 ★ Престиж открыт (100%)
               </div>
-              <div className="font-bold text-white">Звёздный лёд (+100% к доходу навсегда)</div>
+              <div className="truncate font-bold text-white">Звёздный лёд (+100% к доходу)</div>
             </div>
             <span className="shrink-0 rounded-lg bg-emerald-300 px-2.5 py-1 font-black text-slate-950">
               ×{calcPrestigeMultiplier(prestigeLevel + 1)}
@@ -128,13 +139,13 @@ export function ShopDrawer() {
           </button>
         )}
 
-        {/* Быстрая покупка (B / E) */}
+        {/* Быстрая покупка */}
         {quickBuy && (
           <button
             type="button"
             disabled={!quickBuy.affordable}
             onClick={() => quickBuyNext()}
-            className={`mt-2.5 flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
+            className={`mt-2 flex w-full items-center justify-between rounded-xl border px-3 py-1.5 text-left text-xs transition ${
               quickBuy.affordable
                 ? 'border-amber-300/65 bg-amber-400/20 text-amber-100 hover:bg-amber-400/30'
                 : 'cursor-not-allowed border-white/10 bg-white/5 text-slate-400'
@@ -142,7 +153,7 @@ export function ShopDrawer() {
           >
             <div className="min-w-0 pr-2">
               <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">
-                Быстрая покупка [B / E]
+                {isTouch ? 'Быстрая покупка' : 'Быстрая покупка [B / E]'}
               </div>
               <div className="truncate font-semibold">{quickBuy.name}</div>
             </div>
@@ -153,7 +164,7 @@ export function ShopDrawer() {
         )}
 
         {/* 3 вкладки */}
-        <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-xl bg-slate-900/60 p-1 text-xs font-bold">
+        <div className="mt-2.5 grid grid-cols-3 gap-1.5 rounded-xl bg-slate-900/60 p-1 text-xs font-bold">
           {(
             [
               ['upgrades', 'Навыки'],
@@ -175,8 +186,8 @@ export function ShopDrawer() {
         </div>
       </div>
 
-      {/* Список элементов выбранной вкладки */}
-      <div className="flex-1 space-y-2 overflow-y-auto px-3.5 py-3">
+      {/* Список элементов выбранной вкладки (плавный вертикальный скролл на тач-экранах) */}
+      <div className="touch-scroll-y flex-1 space-y-2 overflow-y-auto px-3 py-2.5 sm:px-3.5 sm:py-3">
         {tab === 'upgrades' &&
           DEFAULT_UPGRADES.upgrades.map((up) => {
             const level = upgradeLevels[up.id] ?? 0;
@@ -187,7 +198,7 @@ export function ShopDrawer() {
             return (
               <div
                 key={up.id}
-                className="rounded-2xl border border-white/15 bg-white/8 p-3 transition hover:border-white/25"
+                className="rounded-2xl border border-white/15 bg-white/8 p-2.5 transition hover:border-white/25 sm:p-3"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -208,7 +219,7 @@ export function ShopDrawer() {
                   ))}
                 </div>
 
-                <div className="mt-2.5 flex items-center justify-between text-xs">
+                <div className="mt-2 flex items-center justify-between text-xs">
                   <span className="text-slate-300">
                     Эффект: <b className="text-white">{formatUpgradeEffect(up, level)}</b>
                     {!maxed && (
@@ -243,7 +254,7 @@ export function ShopDrawer() {
             return (
               <div
                 key={sk.id}
-                className={`rounded-2xl border p-3 transition ${
+                className={`rounded-2xl border p-2.5 transition sm:p-3 ${
                   equipped
                     ? 'border-amber-300/60 bg-amber-400/12'
                     : 'border-white/15 bg-white/8 hover:border-white/25'
@@ -267,7 +278,7 @@ export function ShopDrawer() {
                   </span>
                 </div>
 
-                <div className="mt-2.5 flex items-center justify-end">
+                <div className="mt-2 flex items-center justify-end">
                   <button
                     type="button"
                     disabled={equipped || (!owned && !canBuy)}
@@ -291,7 +302,7 @@ export function ShopDrawer() {
 
         {tab === 'rink' && (
           <>
-            <div className="mb-2 rounded-2xl border border-white/15 bg-slate-900/55 p-3">
+            <div className="mb-2 rounded-2xl border border-white/15 bg-slate-900/55 p-2.5 sm:p-3">
               <div className="flex items-center justify-between text-xs font-bold">
                 <span>{rink.name}</span>
                 <span className="text-amber-300">
@@ -327,7 +338,7 @@ export function ShopDrawer() {
               return (
                 <div
                   key={slot.id}
-                  className={`rounded-2xl border p-3 transition ${
+                  className={`rounded-2xl border p-2.5 transition sm:p-3 ${
                     unlocked
                       ? 'border-emerald-300/35 bg-emerald-500/10'
                       : 'border-white/15 bg-white/8 hover:border-white/25'

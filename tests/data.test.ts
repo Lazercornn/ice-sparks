@@ -40,12 +40,13 @@ describe('Валидация всех JSON-конфигов (src/data/)', () => 
     expect(DEFAULT_SKATES.skates).toHaveLength(6);
     expect(DEFAULT_SKATES.skates[0]!.cost).toBe(0);
     expect(DEFAULT_SKATES.skates[5]!.cost).toBe(95000);
-    expect(DEFAULT_SKATES.skates[5]!.multiplier).toBe(28);
+    expect(DEFAULT_SKATES.skates.map((s) => s.multiplier)).toEqual([1.0, 1.4, 2.2, 3.5, 5.5, 9.0]);
 
     expect(rink.onboardingOrbs).toHaveLength(6);
     expect(rink.slots).toHaveLength(14);
-    expect(rink.slots[0]!.cost).toBe(80);
-    expect(rink.slots[13]!.cost).toBe(200000);
+    expect(rink.slots.slice(0, 4).map((s) => s.cost)).toEqual([80, 180, 360, 750]);
+    expect(rink.slots[4]!.cost).toBe(3500);
+    expect(rink.slots[13]!.cost).toBe(650000);
     // Главная фестивальная ёлка (слот 14) отодвинута вглубь северного снега за край пруда (-19.5 м).
     expect(rink.slots[13]!.focus.z).toBeLessThanOrEqual(-22.5);
   });

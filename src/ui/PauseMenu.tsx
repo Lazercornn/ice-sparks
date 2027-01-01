@@ -1,38 +1,53 @@
 import { useState } from 'react';
 import { useGameStore } from '../economy/useGameStore';
+import { useIsTouchDevice } from './TouchControls';
 
 /**
- * Меню паузы (Esc): «Продолжить», слайдер громкости звуков + кнопка Mute,
- * а также «Сбросить прогресс» с двухшаговым подтверждением.
+ * Меню паузы (Esc / кнопка Пауза):
+ * - «Продолжить»
+ * - Независимый слайдер громкости звуковых эффектов + кнопка Mute
+ * - Независимый слайдер громкости зимней lo-fi музыки + тумблер Вкл/Выкл
+ * - «Сбросить прогресс» с двухшаговым подтверждением.
  */
 export function PauseMenu() {
+  const isTouch = useIsTouchDevice();
   const gameStarted = useGameStore((s) => s.gameStarted);
   const paused = useGameStore((s) => s.paused);
   const setPaused = useGameStore((s) => s.setPaused);
+
   const soundVolume = useGameStore((s) => s.soundVolume);
   const soundMuted = useGameStore((s) => s.soundMuted);
   const setSoundVolume = useGameStore((s) => s.setSoundVolume);
   const toggleSoundMuted = useGameStore((s) => s.toggleSoundMuted);
+
+  const musicVolume = useGameStore((s) => s.musicVolume);
+  const musicMuted = useGameStore((s) => s.musicMuted);
+  const setMusicVolume = useGameStore((s) => s.setMusicVolume);
+  const toggleMusicMuted = useGameStore((s) => s.toggleMusicMuted);
+
   const resetProgress = useGameStore((s) => s.resetProgress);
 
   const [confirmReset, setConfirmReset] = useState(false);
 
   if (!gameStarted || !paused) return null;
 
-  const sliderPct = soundMuted ? 0 : Math.round(soundVolume * 100);
+  const sfxPct = soundMuted ? 0 : Math.round(soundVolume * 100);
+  const musicPct = musicMuted ? 0 : Math.round(musicVolume * 100);
 
   return (
-    <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-md select-none">
-      <div className="w-full max-w-sm rounded-3xl border border-white/20 bg-slate-900/85 p-6 text-white shadow-2xl">
+    <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-md select-none sm:p-4">
+      <div className="touch-scroll-y max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-3xl border border-white/20 bg-slate-900/90 p-5 text-white shadow-2xl sm:p-6">
         <div className="flex items-center justify-between">
-          <h2 className="text-2xl font-black tracking-tight">Пауза</h2>
-          <span className="rounded-lg border border-white/20 bg-white/10 px-2 py-0.5 text-xs font-semibold text-slate-300">
-            Esc
-          </span>
+          <h2 className="text-xl font-black tracking-tight sm:text-2xl">Пауза</h2>
+          {!isTouch && (
+            <span className="rounded-lg border border-white/20 bg-white/10 px-2 py-0.5 text-xs font-semibold text-slate-300">
+              Esc
+            </span>
+          )}
         </div>
-        <p className="mt-1 text-xs text-slate-300">Передохните у тёплых фонарей или настройте звук коньков.</p>
+        <p className="mt-1 text-xs text-slate-300">Передохните у тёплых фонарей или настройте звук и музыку.</p>
 
-        <div className="mt-5 space-y-4">
+        <div className="mt-4 space-y-3.5">
           <button
             type="button"
             onClick={() => {
@@ -44,10 +59,10 @@ export function PauseMenu() {
             Продолжить
           </button>
 
-          {/* Настройки звука */}
+          {/* Настройки звуковых эффектов (SFX) */}
           <div className="rounded-2xl border border-white/15 bg-white/5 p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-200">Громкость звуков: {sliderPct}%</span>
+              <span className="text-xs font-bold text-slate-200">Громкость звуков: {sfxPct}%</span>
               <button
                 type="button"
                 onClick={() => toggleSoundMuted()}
@@ -67,9 +82,38 @@ export function PauseMenu() {
               max={100}
               step={1}
               aria-label="Громкость звуков"
-              value={sliderPct}
+              value={sfxPct}
               onChange={(e) => setSoundVolume(Number(e.target.value) / 100)}
-              className="mt-3 h-2 w-full cursor-pointer accent-amber-400"
+              className="touch-pan-x mt-2.5 h-2 w-full cursor-pointer accent-amber-400"
+            />
+          </div>
+
+          {/* Независимые настройки фоновой lo-fi музыки */}
+          <div className="rounded-2xl border border-white/15 bg-white/5 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-200">Фоновая музыка: {musicPct}%</span>
+              <button
+                type="button"
+                onClick={() => toggleMusicMuted()}
+                className={`rounded-xl border px-3 py-1 text-xs font-bold transition ${
+                  musicMuted
+                    ? 'border-slate-400/40 bg-white/10 text-slate-300 hover:bg-white/15'
+                    : 'border-emerald-300/45 bg-emerald-400/15 text-emerald-100 hover:bg-emerald-400/25'
+                }`}
+              >
+                {musicMuted ? 'Музыка выкл' : 'Музыка вкл'}
+              </button>
+            </div>
+
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              aria-label="Громкость музыки"
+              value={musicPct}
+              onChange={(e) => setMusicVolume(Number(e.target.value) / 100)}
+              className="touch-pan-x mt-2.5 h-2 w-full cursor-pointer accent-emerald-300"
             />
           </div>
 

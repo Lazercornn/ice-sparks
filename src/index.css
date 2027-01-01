@@ -3,10 +3,28 @@
 html,
 body,
 #root {
+  position: fixed;
+  inset: 0;
+  width: 100%;
   height: 100%;
   margin: 0;
   overflow: hidden;
+  overscroll-behavior: none;
   background: #1b2440;
   font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  touch-action: none;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.touch-scroll-y {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.touch-pan-x {
+  touch-action: pan-x;
 }

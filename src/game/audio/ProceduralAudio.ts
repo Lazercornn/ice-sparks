@@ -2,13 +2,15 @@ import type { LandingQuality } from '../../shared/types';
 import { clamp01 } from '../../shared/math';
 
 /**
- * Процедурный звук на Web Audio API (нулевой вес ассетов).
+ * Процедурный звук и зимняя lo-fi музыка на Web Audio API (нулевой вес ассетов).
  * AudioContext создаётся и резюмится строго внутри пользовательского события (unlock()).
  *
  * - Скрежет льда: тихий шёлковый срез лезвия (highpass + bandpass 2900–5600 Гц, без шума ветра).
- * - Прыжок и приземление: короткий хруст льда + лёгкий металлический щелчок коньков.
+ * - Прыжок: короткий хруст льда + щелчок коньков (+ 5% пасхалка с кулдауном ≥ 18 с).
  * - Гринд по перилам: два расстроенных металлических осциллятора + узкий резонансный шорох.
  * - Комбо: эскалация нот по мажорной пентатонике + хрустальная квинта Perfect + арпеджио банкинга.
+ * - Музыка: мягкая зацикленная зимняя lo-fi мелодия (тёплые аккорды электропиано + редкие колокольчики)
+ *   на независимой шине громкости musicMaster.
  */
 
 type AudioCtor = typeof AudioContext;
@@ -22,11 +24,55 @@ function getAudioCtor(): AudioCtor | null {
 /** Мажорная пентатоника (C5..A6) — никогда не диссонирует. */
 const PENTATONIC_HZ = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98, 1760.0] as const;
 
+/** Константы пасхалки прыжка (строго 5% шанс и кулдаун ≥ 18 секунд). */
+export const JUMP_EASTER_EGG_CHANCE = 0.05;
+export const JUMP_EASTER_EGG_COOLDOWN_SEC = 18.0;
+
+/**
+ * Зимняя lo-fi прогрессия (4 такта по 8 восьмых долей = 32 шага, ~72 BPM):
+ * Fmaj9 → Em7 → Dm9 → Cmaj9 (тёплое электропиано) + редкие хрустальные колокольчики.
+ */
+const LOFI_STEP_SEC = 60 / 72 / 2; // ~0.4167 с на восьмую долю
+const LOFI_TOTAL_STEPS = 32;
+const LOFI_CHORDS: readonly (readonly number[])[] = [
+  [174.61, 220.0, 261.63, 329.63, 392.0], // Fmaj9
+  [164.81, 246.94, 293.66, 392.0], // Em7
+  [146.83, 220.0, 261.63, 329.63, 349.23], // Dm9
+  [130.81, 196.0, 246.94, 293.66, 329.63], // Cmaj9
+];
+
+/** Редкие зимние колокольчики (индекс шага 0..31 → частота Гц, 0 = пауза). */
+const LOFI_BELL_MELODY: Readonly<Record<number, number>> = {
+  2: 1046.5, // C6
+  5: 1318.51, // E6
+  7: 1174.66, // D6
+  11: 987.77, // B5
+  14: 783.99, // G5
+  18: 880.0, // A5
+  21: 1046.5, // C6
+  23: 1318.51, // E6
+  27: 1174.66, // D6
+  30: 1567.98, // G6
+};
+
 export type AudioStatus = 'locked' | 'running' | 'suspended' | 'unsupported' | 'error';
+
+/** Чистая проверка срабатывания пасхалки (используется и в playJump, и в unit-тестах). */
+export function shouldTriggerJumpEasterEgg(
+  nowSec: number,
+  lastTriggerSec: number,
+  roll: number,
+): boolean {
+  if (nowSec - lastTriggerSec < JUMP_EASTER_EGG_COOLDOWN_SEC) return false;
+  return roll < JUMP_EASTER_EGG_CHANCE;
+}
 
 export class ProceduralAudio {
   private ctx: AudioContext | null = null;
+  /** Мастер-шина звуковых эффектов (SFX). */
   private master: GainNode | null = null;
+  /** Независимая мастер-шина фоновой зимней lo-fi музыки. */
+  private musicMaster: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
   private scrapeFilter: BiquadFilterNode | null = null;
@@ -45,6 +91,15 @@ export class ProceduralAudio {
   private failed = false;
   private muted = false;
   private volume = 0.8;
+  private musicMuted = false;
+  private musicVolume = 0.55;
+
+  private lastEasterEggTime = -999;
+
+  private musicActive = false;
+  private musicTimer: ReturnType<typeof setInterval> | null = null;
+  private musicNextNoteTime = 0;
+  private musicStep = 0;
 
   get status(): AudioStatus {
     if (this.failed) return 'error';
@@ -56,7 +111,11 @@ export class ProceduralAudio {
     return this.muted;
   }
 
-  /** Вызывать ТОЛЬКО из обработчика keydown/pointerdown. Возвращает true, если звук активен. */
+  get isMusicRunning(): boolean {
+    return this.musicActive && this.musicTimer !== null && !this.musicMuted && this.musicVolume > 0.001;
+  }
+
+  /** Вызывать ТОЛЬКО из обработчика keydown/pointerdown/click. Возвращает true, если контекст создан. */
   unlock(): boolean {
     if (this.failed) return false;
     try {
@@ -74,6 +133,9 @@ export class ProceduralAudio {
           /* браузер может отклонить — попробуем на следующем событии */
         });
       }
+      if (this.musicActive) {
+        this.ensureMusicScheduler();
+      }
       return true;
     } catch (err) {
       console.warn('[Audio] Web Audio недоступен:', err);
@@ -82,21 +144,45 @@ export class ProceduralAudio {
     }
   }
 
+  /** Плавно запускает фоновую зимнюю lo-fi мелодию после нажатия «Играть». */
+  startMusic(): void {
+    this.musicActive = true;
+    const ctx = this.ctx;
+    if (!ctx || !this.musicMaster) return;
+    const target = this.musicMuted ? 0 : this.musicVolume * 0.52;
+    this.musicMaster.gain.setTargetAtTime(target, ctx.currentTime, 0.45);
+    this.ensureMusicScheduler();
+  }
+
   toggleMute(): boolean {
-    this.setSettings(this.volume, !this.muted);
+    this.setSettings(this.volume, !this.muted, this.musicVolume, this.musicMuted);
     return this.muted;
   }
 
-  /** Применяет громкость [0..1] и состояние Mute из меню паузы или сохранения. */
-  setSettings(volume: number, muted: boolean): void {
+  /** Применяет независимые уровни громкости SFX и фоновой музыки из меню паузы или сохранения. */
+  setSettings(
+    volume: number,
+    muted: boolean,
+    musicVolume = this.musicVolume,
+    musicMuted = this.musicMuted,
+  ): void {
     this.volume = clamp01(volume);
     this.muted = muted;
-    if (this.ctx && this.master) {
-      this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.03);
+    this.musicVolume = clamp01(musicVolume);
+    this.musicMuted = musicMuted;
+    if (this.ctx) {
+      const now = this.ctx.currentTime;
+      if (this.master) {
+        this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, now, 0.03);
+      }
+      if (this.musicMaster) {
+        const musicTarget = !this.musicActive || this.musicMuted ? 0 : this.musicVolume * 0.52;
+        this.musicMaster.gain.setTargetAtTime(musicTarget, now, 0.06);
+      }
     }
   }
 
-  /** При постановке игры на паузу мягко глушит непрерывные петли коньков/гринда. */
+  /** При постановке игры на паузу мягко глушит непрерывные петли коньков/гринда (музыка продолжает играть). */
   silenceContinuousLoops(): void {
     const ctx = this.ctx;
     if (!ctx) return;
@@ -120,7 +206,6 @@ export class ProceduralAudio {
     const now = ctx.currentTime;
     const sp = clamp01(speed / maxSpeed);
 
-    // Тонкий шёлковый срез коньков по льду (без громкого ветра).
     const onPureIce = !airborne && !grinding;
     let g = onPureIce ? sp * sp * 0.085 + sp * 0.025 + carve * 0.075 : 0;
     if (braking) g *= 0.35;
@@ -164,11 +249,21 @@ export class ProceduralAudio {
     src.stop(now + 0.3);
   }
 
-  /** Отталкивание при прыжке: короткий хруст кромки льда + тонкий металлический щелчок лезвия. */
-  playJump(): void {
+  /**
+   * Отталкивание при прыжке:
+   * - С вероятностью 5% (и кулдауном ≥ 18 с) проигрывает комичный процедурный звук пука вместо обычного толчка.
+   * - В остальных 95% случаев — короткий хруст кромки льда + тонкий стальной щелчок лезвия.
+   */
+  playJump(forceEasterEgg = false): boolean {
     const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running' || !this.master || !this.noiseBuffer) return;
+    if (!ctx || ctx.state !== 'running' || !this.master || !this.noiseBuffer) return false;
     const now = ctx.currentTime;
+
+    if (forceEasterEgg || shouldTriggerJumpEasterEgg(now, this.lastEasterEggTime, Math.random())) {
+      this.lastEasterEggTime = now;
+      this.playFartEasterEgg(now);
+      return true;
+    }
 
     // 1. Короткий ледяной хруст отталкивания зубцом конька.
     const src = ctx.createBufferSource();
@@ -199,6 +294,7 @@ export class ProceduralAudio {
     click.connect(mGain).connect(this.master);
     click.start(now);
     click.stop(now + 0.036);
+    return false;
   }
 
   /** Приземление: хруст льда + металлический контакт коньков (+ аккорд оценки). */
@@ -208,7 +304,6 @@ export class ProceduralAudio {
     const now = ctx.currentTime;
     const k = clamp01(impact / 11);
 
-    // 1. Короткий искристый хруст льда (без низкого «деревянного» буханья).
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     src.playbackRate.value = 1.55;
@@ -228,7 +323,6 @@ export class ProceduralAudio {
     src.start(now, Math.random() * 1.5);
     src.stop(now + 0.095);
 
-    // 2. Двойной металлический звон лезвий о лёд.
     const freqs = [2950, 4420] as const;
     for (let i = 0; i < freqs.length; i++) {
       const f = freqs[i] ?? 3000;
@@ -276,7 +370,7 @@ export class ProceduralAudio {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running' || !this.master) return;
     const now = ctx.currentTime;
-    const idx = Math.max(0, Math.min(PENTATONIC_HZ.length - 1, step - 1));
+    const idx = Math.max(0, Math.min(PENTATONIC_HZ.length - 1, Math.floor(step) - 1));
     const freq = PENTATONIC_HZ[idx] ?? 523.25;
     const amp = isStale ? 0.075 : 0.13;
 
@@ -428,6 +522,11 @@ export class ProceduralAudio {
   }
 
   dispose(): void {
+    if (this.musicTimer !== null) {
+      clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+    this.musicActive = false;
     try {
       this.scrapeSource?.stop();
       this.brakeSource?.stop();
@@ -440,6 +539,7 @@ export class ProceduralAudio {
     const ctx = this.ctx;
     this.ctx = null;
     this.master = null;
+    this.musicMaster = null;
     this.scrapeGain = this.brakeGain = this.grindGain = null;
     this.scrapeFilter = this.brakeFilter = this.grindNoiseFilter = null;
     this.scrapeSource = this.brakeSource = this.grindNoiseSource = null;
@@ -449,12 +549,221 @@ export class ProceduralAudio {
   }
 
   // ---------------------------------------------------------------------------
+  // Пасхалка на прыжок (комичный процедурный пук через шину SFX master)
+  // ---------------------------------------------------------------------------
+
+  private playFartEasterEgg(now: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noiseBuffer) return;
+
+    // Случайная вариация высоты, темпа вибрации и длительности, чтобы звук всегда отличался.
+    const baseHz = 96 + Math.random() * 54;
+    const dur = 0.2 + Math.random() * 0.15;
+    const flutterHz = 23 + Math.random() * 15;
+
+    // Основной низкочастотный тембр со спадом высоты и «хлюпающим» резонансным фильтром.
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(baseHz * 1.32, now);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 0.88, now + dur * 0.45);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 0.54, now + dur);
+
+    // Быстрая модуляция частоты (FM) + амплитуды (AM) для характерного комичного тремоло.
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(flutterHz, now);
+    lfo.frequency.linearRampToValueAtTime(flutterHz * 0.65, now + dur);
+
+    const fmDepth = ctx.createGain();
+    fmDepth.gain.value = baseHz * 0.24;
+    lfo.connect(fmDepth).connect(osc.frequency);
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = 3.4;
+    lp.frequency.setValueAtTime(480 + Math.random() * 140, now);
+    lp.frequency.exponentialRampToValueAtTime(190, now + dur);
+
+    const amNode = ctx.createGain();
+    amNode.gain.value = 0.62;
+    const amDepth = ctx.createGain();
+    amDepth.gain.value = 0.36;
+    lfo.connect(amDepth).connect(amNode.gain);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.exponentialRampToValueAtTime(0.32, now + 0.014);
+    env.gain.setValueAtTime(0.28, now + dur * 0.58);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc.connect(lp).connect(amNode).connect(env).connect(this.master);
+
+    // Лёгкий воздушный шумовой «пшик» на средних частотах.
+    const puff = ctx.createBufferSource();
+    puff.buffer = this.noiseBuffer;
+    puff.playbackRate.value = 0.75 + Math.random() * 0.3;
+    const puffBp = ctx.createBiquadFilter();
+    puffBp.type = 'bandpass';
+    puffBp.frequency.value = 360 + Math.random() * 130;
+    puffBp.Q.value = 1.7;
+    const puffGain = ctx.createGain();
+    puffGain.gain.setValueAtTime(0.0001, now);
+    puffGain.gain.exponentialRampToValueAtTime(0.11, now + 0.016);
+    puffGain.gain.exponentialRampToValueAtTime(0.0001, now + dur * 0.92);
+    puff.connect(puffBp).connect(puffGain).connect(this.master);
+
+    lfo.start(now);
+    osc.start(now);
+    puff.start(now, Math.random() * 1.2);
+    lfo.stop(now + dur + 0.02);
+    osc.stop(now + dur + 0.02);
+    puff.stop(now + dur + 0.02);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Процедурная зимняя lo-fi / chill мелодия (электропиано + колокольчики)
+  // ---------------------------------------------------------------------------
+
+  private ensureMusicScheduler(): void {
+    const ctx = this.ctx;
+    if (!ctx || this.musicTimer !== null) return;
+    this.musicNextNoteTime = ctx.currentTime + 0.08;
+    this.musicStep = 0;
+    this.scheduleMusicWindow();
+    this.musicTimer = setInterval(() => this.scheduleMusicWindow(), 120);
+  }
+
+  private scheduleMusicWindow(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.musicMaster || !this.musicActive) return;
+    if (ctx.state !== 'running') return;
+
+    // Если вкладка была свёрнута, мягко догоняем текущее время без пачки нот.
+    const now = ctx.currentTime;
+    if (this.musicNextNoteTime < now - 0.25) {
+      this.musicNextNoteTime = now + 0.05;
+    }
+
+    const horizon = now + 0.28;
+    while (this.musicNextNoteTime < horizon) {
+      this.scheduleLoFiStep(this.musicStep, this.musicNextNoteTime);
+      this.musicNextNoteTime += LOFI_STEP_SEC;
+      this.musicStep = (this.musicStep + 1) % LOFI_TOTAL_STEPS;
+    }
+  }
+
+  private scheduleLoFiStep(step: number, t: number): void {
+    const barIdx = Math.floor(step / 8) % LOFI_CHORDS.length;
+    const inBar = step % 8;
+    const chord = LOFI_CHORDS[barIdx];
+
+    if (chord) {
+      // Мягкий арпеджированный аккорд тёплого электропиано в начале такта.
+      if (inBar === 0) {
+        for (let i = 0; i < chord.length; i++) {
+          const freq = chord[i];
+          if (freq !== undefined) {
+            this.playWarmEPianoNote(freq, t + i * 0.022, LOFI_STEP_SEC * 7.4, i === 0 ? 0.085 : 0.055);
+          }
+        }
+      } else if (inBar === 4 && chord.length >= 3) {
+        // Лёгкое «дыхание» аккорда в середине такта на слабой доле.
+        const midA = chord[1];
+        const midB = chord[2];
+        if (midA !== undefined) this.playWarmEPianoNote(midA, t, LOFI_STEP_SEC * 3.3, 0.032);
+        if (midB !== undefined) this.playWarmEPianoNote(midB, t + 0.02, LOFI_STEP_SEC * 3.3, 0.028);
+      }
+    }
+
+    // Редкие кристальные зимние колокольчики с тихим эхо-откликом.
+    const bellFreq = LOFI_BELL_MELODY[step];
+    if (bellFreq !== undefined) {
+      this.playCrystalBellNote(bellFreq, t, 0.042);
+      this.playCrystalBellNote(bellFreq, t + LOFI_STEP_SEC * 0.75, 0.015);
+    }
+  }
+
+  private playWarmEPianoNote(freq: number, t: number, duration: number, peakGain: number): void {
+    const ctx = this.ctx;
+    const bus = this.musicMaster;
+    if (!ctx || !bus) return;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1050, t);
+    lp.frequency.exponentialRampToValueAtTime(520, t + duration);
+    lp.Q.value = 0.65;
+
+    // Основной мягкий тон + тихий колокольный обертон Rhodes в начале атаки.
+    const body = ctx.createOscillator();
+    body.type = 'sine';
+    body.frequency.setValueAtTime(freq, t);
+    body.detune.setValueAtTime((Math.random() - 0.5) * 6, t);
+
+    const tine = ctx.createOscillator();
+    tine.type = 'triangle';
+    tine.frequency.setValueAtTime(freq * 2, t);
+
+    const bodyEnv = ctx.createGain();
+    bodyEnv.gain.setValueAtTime(0.0001, t);
+    bodyEnv.gain.linearRampToValueAtTime(peakGain, t + 0.038);
+    bodyEnv.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+
+    const tineEnv = ctx.createGain();
+    tineEnv.gain.setValueAtTime(0.0001, t);
+    tineEnv.gain.linearRampToValueAtTime(peakGain * 0.2, t + 0.012);
+    tineEnv.gain.exponentialRampToValueAtTime(0.0001, t + Math.min(0.42, duration * 0.35));
+
+    body.connect(bodyEnv).connect(lp);
+    tine.connect(tineEnv).connect(lp);
+    lp.connect(bus);
+
+    body.start(t);
+    tine.start(t);
+    body.stop(t + duration + 0.04);
+    tine.stop(t + Math.min(0.46, duration * 0.4) + 0.04);
+  }
+
+  private playCrystalBellNote(freq: number, t: number, peakGain: number): void {
+    const ctx = this.ctx;
+    const bus = this.musicMaster;
+    if (!ctx || !bus) return;
+
+    const dur = 1.35;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+
+    const shimmer = ctx.createOscillator();
+    shimmer.type = 'sine';
+    shimmer.frequency.setValueAtTime(freq * 2.995, t);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(peakGain, t + 0.012);
+    env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+    const shimEnv = ctx.createGain();
+    shimEnv.gain.setValueAtTime(0.0001, t);
+    shimEnv.gain.linearRampToValueAtTime(peakGain * 0.22, t + 0.006);
+    shimEnv.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+
+    osc.connect(env).connect(bus);
+    shimmer.connect(shimEnv).connect(bus);
+
+    osc.start(t);
+    shimmer.start(t);
+    osc.stop(t + dur + 0.03);
+    shimmer.stop(t + 0.19);
+  }
+
+  // ---------------------------------------------------------------------------
 
   private playPerfectChord(): void {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
     const now = ctx.currentTime;
-    const chord = [1046.5, 1567.98] as const; // C6 + G6 (хрустальная квинта)
+    const chord = [1046.5, 1567.98] as const;
     for (const f of chord) {
       const osc = ctx.createOscillator();
       osc.type = 'sine';
@@ -499,9 +808,12 @@ export class ProceduralAudio {
     this.master.gain.value = this.muted ? 0 : this.volume;
     this.master.connect(compressor);
 
+    this.musicMaster = ctx.createGain();
+    this.musicMaster.gain.value = 0;
+    this.musicMaster.connect(compressor);
+
     this.noiseBuffer = this.createPinkNoise(ctx, 2.0);
 
-    // Непрерывный скрежет льда: highpass отсекает низкочастотный «ветер», bandpass формирует тонкий срез лезвия.
     const scrapeHp = ctx.createBiquadFilter();
     scrapeHp.type = 'highpass';
     scrapeHp.frequency.value = 2100;
@@ -518,7 +830,6 @@ export class ProceduralAudio {
     this.scrapeSource.connect(scrapeHp).connect(this.scrapeFilter).connect(this.scrapeGain).connect(this.master);
     this.scrapeSource.start();
 
-    // Непрерывный шорох торможения.
     this.brakeFilter = ctx.createBiquadFilter();
     this.brakeFilter.type = 'bandpass';
     this.brakeFilter.frequency.value = 2200;
@@ -532,7 +843,6 @@ export class ProceduralAudio {
     this.brakeSource.connect(this.brakeFilter).connect(this.brakeGain).connect(this.master);
     this.brakeSource.start();
 
-    // Непрерывный металлический гринд по перилам.
     this.grindGain = ctx.createGain();
     this.grindGain.gain.value = 0;
     this.grindGain.connect(this.master);

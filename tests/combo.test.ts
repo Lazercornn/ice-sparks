@@ -127,6 +127,32 @@ describe('ComboSystem: Stale Trick Decay, синергии (фонари, арк
     expect(boosted.multiplier).toBe(3); // 1 трюк + 2× от кометы
   });
 
+  it('после ×8 растёт по +0.5× за трюк до капа ×16, а кометный буст +2× поднимает поверх капа до ×18', () => {
+    const combo = new ComboSystem();
+    for (let i = 1; i <= 8; i++) {
+      const p = combo.registerTrick(`t_${i}`, `Трюк ${i}`, 10, 'clean');
+      expect(p.multiplier).toBe(i);
+    }
+
+    const p9 = combo.registerTrick('t_9', 'Трюк 9', 10, 'clean');
+    expect(p9.multiplier).toBeCloseTo(8.5, 5);
+
+    const p10 = combo.registerTrick('t_10', 'Трюк 10', 10, 'clean');
+    expect(p10.multiplier).toBeCloseTo(9.0, 5);
+
+    // Доводим до 24 трюков (= 8 + 16 * 0.5 = ×16.0) и проверяем жёсткий потолок на 25-м и 28-м трюках
+    for (let i = 11; i <= 28; i++) {
+      combo.registerTrick(`t_${i}`, `Трюк ${i}`, 10, 'clean');
+    }
+    expect(combo.multiplier).toBe(16);
+
+    // Кометный буст +2× временно поднимает множитель поверх базового капа до ×18
+    combo.setCometMultiplierBonus(2);
+    expect(combo.multiplier).toBe(18);
+    combo.setCometMultiplierBonus(0);
+    expect(combo.multiplier).toBe(16);
+  });
+
   it('Perfect даёт +25% к очкам, а Sloppy авто-банкит связку с ×0.7 без сгорания', () => {
     const combo = new ComboSystem();
     const perf = combo.registerTrick('spin_360', 'Вращение 360°', 48, 'perfect');

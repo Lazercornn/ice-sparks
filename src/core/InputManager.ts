@@ -140,6 +140,95 @@ export class KeyboardSource implements InputSource {
 }
 
 /**
+ * Сенсорный ввод (плавающий виртуальный джойстик + кнопки Прыжок и Тормоз).
+ * Отдаёт плавный 2D-вектор для катания/карвинга и усиленную горизонтальную ось spin для вращений 360° в воздухе.
+ */
+export class TouchSource implements InputSource {
+  private stickX = 0;
+  private stickY = 0;
+  private jumpDown = false;
+  private brakeDown = false;
+  private jumpPresses = 0;
+
+  private static readonly DEADZONE = 0.12;
+  private static readonly SPIN_THRESHOLD = 0.22;
+
+  attach(): void {
+    /* управляется событиями указателя из TouchControls */
+  }
+
+  detach(): void {
+    this.releaseAll();
+  }
+
+  /** Обновляет нормализованное положение джойстика: x ∈ [-1..1] (вправо +), y ∈ [-1..1] (вверх +). */
+  setStick(x: number, y: number): void {
+    const rawLen = Math.hypot(x, y);
+    if (!Number.isFinite(rawLen) || rawLen < TouchSource.DEADZONE) {
+      this.stickX = 0;
+      this.stickY = 0;
+      return;
+    }
+    const clampedLen = Math.min(1, rawLen);
+    const remapped = (clampedLen - TouchSource.DEADZONE) / (1 - TouchSource.DEADZONE);
+    const scale = remapped / rawLen;
+    this.stickX = x * scale;
+    this.stickY = y * scale;
+  }
+
+  pressJump(): void {
+    if (!this.jumpDown) {
+      this.jumpPresses++;
+    }
+    this.jumpDown = true;
+  }
+
+  releaseJump(): void {
+    this.jumpDown = false;
+  }
+
+  setBrake(active: boolean): void {
+    this.brakeDown = active;
+  }
+
+  releaseAll(): void {
+    this.stickX = 0;
+    this.stickY = 0;
+    this.jumpDown = false;
+    this.brakeDown = false;
+    this.jumpPresses = 0;
+  }
+
+  poll(out: RawInput): void {
+    const sx = this.stickX;
+    const sy = this.stickY;
+    if (Math.abs(sx) > Math.abs(out.moveX)) out.moveX = sx;
+    if (Math.abs(sy) > Math.abs(out.moveY)) out.moveY = sy;
+
+    // В воздухе горизонтальное отклонение джойстика быстро выходит на полный импульс вращения ±1,
+    // даже если палец одновременно наклонен вперёд по трамплину!
+    const absX = Math.abs(sx);
+    let sp = 0;
+    if (absX > TouchSource.SPIN_THRESHOLD) {
+      const k = Math.min(1, (absX - TouchSource.SPIN_THRESHOLD) / 0.42);
+      sp = sx > 0 ? k : -k;
+    }
+    if (Math.abs(sp) > Math.abs(out.spin)) out.spin = sp;
+
+    out.jumpHeld = out.jumpHeld || this.jumpDown;
+    out.brake = out.brake || this.brakeDown;
+  }
+
+  takeJumpPresses(): number {
+    const n = this.jumpPresses;
+    this.jumpPresses = 0;
+    return n;
+  }
+}
+
+export const touchInput = new TouchSource();
+
+/**
  * InputManager: сливает источники и выдаёт абстрактную MoveCommand.
  * Jump Buffer (по умолчанию 140 мс) живёт здесь; Coyote Time — в физике (зависит от опоры).
  */

@@ -248,6 +248,8 @@ export interface SaveDataV1 {
   learnedSpin: number;
   soundVolume: number;
   soundMuted: boolean;
+  musicVolume: number;
+  musicMuted: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -333,7 +335,7 @@ export interface GameEvents {
   'progression:reset': Record<string, never>;
   'shell:startGame': Record<string, never>;
   'shell:setPaused': { paused: boolean };
-  'audio:setSettings': { volume: number; muted: boolean };
+  'audio:setSettings': { volume: number; muted: boolean; musicVolume: number; musicMuted: boolean };
   'audio:unlocked': { ok: boolean };
   'debug:stats': DebugStats;
   'debug:resetSkater': Record<string, never>;

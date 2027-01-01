@@ -17,7 +17,7 @@
       "name": "Хоккейные",
       "description": "Жёсткий ботинок и морозно-голубой след на виражах",
       "cost": 250,
-      "multiplier": 1.8,
+      "multiplier": 1.4,
       "trailColor": "#7FE5FF",
       "bladeColor": "#7FE5FF",
       "trailOpacity": 1.05
@@ -28,7 +28,7 @@
       "name": "Фигурные",
       "description": "Изящная заточка с тёплым золотистым шлейфом искр",
       "cost": 1200,
-      "multiplier": 3.5,
+      "multiplier": 2.2,
       "trailColor": "#FFD166",
       "bladeColor": "#FFD166",
       "trailOpacity": 1.15
@@ -39,7 +39,7 @@
       "name": "Неоновые",
       "description": "Светящиеся бирюзовые лезвия для вечернего катка",
       "cost": 5500,
-      "multiplier": 7.0,
+      "multiplier": 3.5,
       "trailColor": "#00F5D4",
       "bladeColor": "#00F5D4",
       "trailOpacity": 1.28
@@ -50,7 +50,7 @@
       "name": "Плазменные",
       "description": "Горячий малиновый след, прожигающий сумерки",
       "cost": 24000,
-      "multiplier": 14.0,
+      "multiplier": 5.5,
       "trailColor": "#FF4D94",
       "bladeColor": "#FF4D94",
       "trailOpacity": 1.38
@@ -61,7 +61,7 @@
       "name": "Кристальные",
       "description": "Фестивальные лезвия из чистого северного льда",
       "cost": 95000,
-      "multiplier": 28.0,
+      "multiplier": 9.0,
       "trailColor": "#A5F3FC",
       "bladeColor": "#E0F2FE",
       "trailOpacity": 1.5

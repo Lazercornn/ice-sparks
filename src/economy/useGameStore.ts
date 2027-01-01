@@ -31,6 +31,8 @@ export interface GameStore extends SaveDataV1 {
   setPrestigeModalOpen: (open: boolean) => void;
   setSoundVolume: (volume: number) => void;
   toggleSoundMuted: () => void;
+  setMusicVolume: (volume: number) => void;
+  toggleMusicMuted: () => void;
   addSparks: (amount: number, comboTotal?: number) => void;
   collectOrb: (orbId: string, sparks: number) => boolean;
   buyUpgrade: (id: UpgradeId) => boolean;
@@ -60,6 +62,8 @@ export function extractSaveSnapshot(s: SaveDataV1): SaveDataV1 {
     learnedSpin: s.learnedSpin,
     soundVolume: s.soundVolume,
     soundMuted: s.soundMuted,
+    musicVolume: s.musicVolume,
+    musicMuted: s.musicMuted,
   };
 }
 
@@ -101,13 +105,18 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   setSoundVolume: (volume) => {
     const clean = clamp(Number.isFinite(volume) ? volume : 0.8, 0, 1);
-    const muted = clean <= 0.001 ? true : false;
+    const muted = clean <= 0.001;
     set((s) => {
       const next = { ...s, soundVolume: clean, soundMuted: muted };
       defaultSaveSystem.save(extractSaveSnapshot(next));
+      gameBus.emit('audio:setSettings', {
+        volume: clean,
+        muted,
+        musicVolume: s.musicVolume,
+        musicMuted: s.musicMuted,
+      });
       return { soundVolume: clean, soundMuted: muted };
     });
-    gameBus.emit('audio:setSettings', { volume: clean, muted });
   },
 
   toggleSoundMuted: () => {
@@ -116,8 +125,45 @@ export const useGameStore = create<GameStore>((set, get) => ({
       const nextVol = !nextMuted && s.soundVolume < 0.05 ? 0.8 : s.soundVolume;
       const next = { ...s, soundMuted: nextMuted, soundVolume: nextVol };
       defaultSaveSystem.save(extractSaveSnapshot(next));
-      gameBus.emit('audio:setSettings', { volume: nextVol, muted: nextMuted });
+      gameBus.emit('audio:setSettings', {
+        volume: nextVol,
+        muted: nextMuted,
+        musicVolume: s.musicVolume,
+        musicMuted: s.musicMuted,
+      });
       return { soundMuted: nextMuted, soundVolume: nextVol };
+    });
+  },
+
+  setMusicVolume: (volume) => {
+    const clean = clamp(Number.isFinite(volume) ? volume : 0.55, 0, 1);
+    const musicMuted = clean <= 0.001;
+    set((s) => {
+      const next = { ...s, musicVolume: clean, musicMuted };
+      defaultSaveSystem.save(extractSaveSnapshot(next));
+      gameBus.emit('audio:setSettings', {
+        volume: s.soundVolume,
+        muted: s.soundMuted,
+        musicVolume: clean,
+        musicMuted,
+      });
+      return { musicVolume: clean, musicMuted };
+    });
+  },
+
+  toggleMusicMuted: () => {
+    set((s) => {
+      const nextMuted = !s.musicMuted;
+      const nextVol = !nextMuted && s.musicVolume < 0.05 ? 0.55 : s.musicVolume;
+      const next = { ...s, musicMuted: nextMuted, musicVolume: nextVol };
+      defaultSaveSystem.save(extractSaveSnapshot(next));
+      gameBus.emit('audio:setSettings', {
+        volume: s.soundVolume,
+        muted: s.soundMuted,
+        musicVolume: nextVol,
+        musicMuted: nextMuted,
+      });
+      return { musicMuted: nextMuted, musicVolume: nextVol };
     });
   },
 
@@ -197,9 +243,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   resetProgress: () => {
-    const { soundVolume, soundMuted } = get();
+    const { soundVolume, soundMuted, musicVolume, musicMuted } = get();
     defaultSaveSystem.clear();
-    const fresh: SaveDataV1 = { ...createDefaultSave(), soundVolume, soundMuted };
+    const fresh: SaveDataV1 = { ...createDefaultSave(), soundVolume, soundMuted, musicVolume, musicMuted };
     defaultSaveSystem.save(fresh);
     set({ ...fresh, paused: false, shopOpen: false, prestigeModalOpen: false });
     gameBus.emit('shell:setPaused', { paused: false });

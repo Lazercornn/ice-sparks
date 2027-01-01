@@ -5,9 +5,14 @@ import { RampCollider } from '../src/game/physics/RampCollider';
 import { TrickDetector } from '../src/game/tricks/TrickDetector';
 import { DEFAULT_TUNING } from '../src/data/schema';
 import { FIXED_DT, GameLoop, MAX_FRAME_DT } from '../src/core/GameLoop';
-import { InputManager, KeyboardSource } from '../src/core/InputManager';
+import { InputManager, KeyboardSource, TouchSource } from '../src/core/InputManager';
 import { ActionBuffer } from '../src/core/ActionBuffer';
 import { EventBus } from '../src/core/EventBus';
+import {
+  JUMP_EASTER_EGG_CHANCE,
+  JUMP_EASTER_EGG_COOLDOWN_SEC,
+  shouldTriggerJumpEasterEgg,
+} from '../src/game/audio/ProceduralAudio';
 import type { MoveCommand, SkaterTuning } from '../src/shared/types';
 
 const DT = FIXED_DT;
@@ -136,6 +141,53 @@ describe('InputManager (абстрактный ввод и ось вращени
     expect(input.sample().jump).toBe(true);
     input.consumeJump();
     expect(input.sample().jump).toBe(false);
+  });
+
+  it('TouchSource: виртуальный джойстик фильтрует мёртвую зону, даёт полный spin в воздухе и буферизует Прыжок/Тормоз', () => {
+    const touch = new TouchSource();
+    const input = new InputManager(0.14);
+    input.addSource(touch);
+
+    // Внутри мёртвой зоны (r < 0.12) движения нет
+    touch.setStick(0.05, 0.06);
+    expect(input.sample().moveX).toBe(0);
+    expect(input.sample().moveY).toBe(0);
+
+    // Диагональный наклон стика вперёд-вправо даёт аналоговый вектор движения и полный импульс вращения +1
+    touch.setStick(0.75, 0.65);
+    touch.pressJump();
+    touch.setBrake(true);
+    const c = input.sample();
+    expect(c.moveX).toBeGreaterThan(0.5);
+    expect(c.moveY).toBeGreaterThan(0.45);
+    expect(c.spin).toBeCloseTo(1, 5);
+    expect(c.jump).toBe(true);
+    expect(c.jumpHeld).toBe(true);
+    expect(c.brake).toBe(true);
+
+    touch.releaseAll();
+    input.consumeJump();
+    const resetCmd = input.sample();
+    expect(resetCmd.moveX).toBe(0);
+    expect(resetCmd.jumpHeld).toBe(false);
+    expect(resetCmd.brake).toBe(false);
+  });
+});
+
+describe('ProceduralAudio: правило пасхалки на прыжок (5% и кулдаун ≥ 18 с)', () => {
+  it('срабатывает строго при roll < 0.05 и блокируется на 18 секунд после срабатывания', () => {
+    expect(JUMP_EASTER_EGG_CHANCE).toBe(0.05);
+    expect(JUMP_EASTER_EGG_COOLDOWN_SEC).toBe(18);
+
+    // Первый прыжок с удачным броском < 0.05 срабатывает
+    expect(shouldTriggerJumpEasterEgg(10.0, -999, 0.049)).toBe(true);
+    expect(shouldTriggerJumpEasterEgg(10.0, -999, 0.05)).toBe(false);
+
+    // В течение 18 секунд даже roll = 0.0 обязан быть заблокирован кулдауном
+    expect(shouldTriggerJumpEasterEgg(27.9, 10.0, 0.0)).toBe(false);
+
+    // Ровно через 18 секунд кулдаун снят
+    expect(shouldTriggerJumpEasterEgg(28.0, 10.0, 0.02)).toBe(true);
   });
 });
 

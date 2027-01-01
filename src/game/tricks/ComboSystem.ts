@@ -9,12 +9,23 @@ import { clamp, clamp01 } from '../../shared/math';
 import { DEFAULT_TRICKS } from '../../data/schema';
 
 /**
- * Чистая логика комбо: счётчик Очки × Множитель, Stale Trick Decay (1.0 → 0.7 → 0.45 → 0.25),
- * множители коньков/декора/фонарей (+30%), световые арки (+1× и рефреш таймера),
- * бонус зрителей (комбо ×4+), удержание таймера карвингом и авто-банкинг Sloppy (×0.7).
+ * Чистая логика комбо:
+ * - Множитель: до ×8 каждый новый трюк даёт +1×, после ×8 — по +0.5× до максимума ×16
+ *   (временный буст кометы +2× может поднимать множитель поверх капа ×16).
+ * - Stale Trick Decay (1.0 → 0.7 → 0.45 → 0.25), круги света фонарей (+30%), световые арки,
+ *   бонус зрителей (комбо ×4+), удержание таймера карвингом и авто-банкинг Sloppy (×0.7).
  */
 
 const MAX_HISTORY = 4;
+export const SOFT_CAP_COMBO_MULT = 8;
+export const MAX_BASE_COMBO_MULT = 16;
+
+/** Вычисляет базовый множитель серии (без учёта кометного буста +2×) по числу выполненных шагов. */
+export function calcBaseComboMultiplier(steps: number): number {
+  if (steps <= 1) return 1;
+  if (steps <= SOFT_CAP_COMBO_MULT) return steps;
+  return Math.min(MAX_BASE_COMBO_MULT, SOFT_CAP_COMBO_MULT + (steps - SOFT_CAP_COMBO_MULT) * 0.5);
+}
 
 export interface ComboStepContext {
   airborne: boolean;
@@ -56,11 +67,11 @@ export class ComboSystem {
     this.audienceBonusRatio = clamp(audienceBonusRatio, 0, 2.0);
   }
 
-  /** Включает или выключает временный буст +2× к множителю от «Ледяной кометы». */
+  /** Включает или выключает временный буст +2× к множителю от «Ледяной кометы» (может превышать кап ×16). */
   setCometMultiplierBonus(bonusSteps: number): void {
     this.cometBonusMult = Math.max(0, Math.round(bonusSteps));
     if (this.active) {
-      this.multiplier = this.stepCount + this.cometBonusMult;
+      this.multiplier = calcBaseComboMultiplier(this.stepCount) + this.cometBonusMult;
     }
   }
 
@@ -119,7 +130,7 @@ export class ComboSystem {
 
     this.active = true;
     this.stepCount += 1;
-    this.multiplier = this.stepCount + this.cometBonusMult;
+    this.multiplier = calcBaseComboMultiplier(this.stepCount) + this.cometBonusMult;
     this.baseScore += points;
     this.timer = this.timeoutSec;
 
@@ -144,19 +155,24 @@ export class ComboSystem {
     };
   }
 
-  /** Проезд сквозь световую арку: полностью обновляет таймер комбо и даёт +1× к множителю! */
+  /** Проезд сквозь световую арку: полностью обновляет таймер комбо и продвигает множитель на шаг! */
   passLightArch(archId: string, bonusBasePoints = 15, zoneMult = 1.0): ComboTrickPayload {
     const points = Math.max(1, Math.round(bonusBasePoints * this.incomeMultiplier * zoneMult));
+    const prevBase = this.active ? calcBaseComboMultiplier(this.stepCount) : 0;
     this.active = true;
     this.stepCount += 1;
-    this.multiplier = this.stepCount + this.cometBonusMult;
+    const nextBase = calcBaseComboMultiplier(this.stepCount);
+    this.multiplier = nextBase + this.cometBonusMult;
     this.baseScore += points;
     this.timer = this.timeoutSec;
+
+    const delta = nextBase - prevBase;
+    const archLabel = delta >= 1 ? 'Арка +1×' : delta > 0 ? 'Арка +0.5×' : 'Арка';
 
     const entry: ComboTrickEntry = {
       seq: ++this.seq,
       trickId: `arch_${archId}`,
-      label: 'Арка +1×',
+      label: archLabel,
       points,
       isStale: false,
       staleFactor: 1.0,

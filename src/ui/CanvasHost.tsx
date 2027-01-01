@@ -12,10 +12,18 @@ export function CanvasHost() {
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    const preventDefault = (e: Event) => e.preventDefault();
+    el.addEventListener('gesturestart', preventDefault);
+    el.addEventListener('contextmenu', preventDefault);
+
     const engine = new GameEngine(gameBus);
     engine.mount(el);
-    return () => engine.destroy();
+    return () => {
+      el.removeEventListener('gesturestart', preventDefault);
+      el.removeEventListener('contextmenu', preventDefault);
+      engine.destroy();
+    };
   }, []);
 
-  return <div ref={containerRef} className="absolute inset-0" />;
+  return <div ref={containerRef} className="absolute inset-0 touch-none select-none" />;
 }

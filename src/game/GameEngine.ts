@@ -3,7 +3,7 @@ import type { ComboTickPayload, DebugStats, GameEvents, LandingQuality } from '.
 import { clamp01 } from '../shared/math';
 import type { EventBus } from '../core/EventBus';
 import { GameLoop } from '../core/GameLoop';
-import { InputManager, KeyboardSource } from '../core/InputManager';
+import { InputManager, KeyboardSource, touchInput } from '../core/InputManager';
 import { DEFAULT_RINKS, DEFAULT_TRICKS } from '../data/schema';
 import {
   calcAudienceComboBonus,
@@ -143,6 +143,7 @@ export class GameEngine {
   constructor(bus: EventBus<GameEvents>) {
     this.bus = bus;
     this.input.addSource(this.keyboard);
+    this.input.addSource(touchInput);
   }
 
   mount(container: HTMLElement): void {
@@ -217,7 +218,12 @@ export class GameEngine {
     const initStore = useGameStore.getState();
     this.started = initStore.gameStarted;
     this.paused = initStore.paused;
-    this.audio.setSettings(initStore.soundVolume, initStore.soundMuted);
+    this.audio.setSettings(
+      initStore.soundVolume,
+      initStore.soundMuted,
+      initStore.musicVolume,
+      initStore.musicMuted,
+    );
 
     this.applyFullProgressionFromStore(true);
     this.resetSkater();
@@ -234,16 +240,20 @@ export class GameEngine {
         this.started = true;
         this.paused = false;
         this.keyboard.releaseAll();
+        touchInput.releaseAll();
         this.unlockAudioOnce();
+        this.audio.startMusic();
       }),
       this.bus.on('shell:setPaused', ({ paused }) => {
         this.paused = paused;
         this.keyboard.releaseAll();
+        touchInput.releaseAll();
         if (paused) this.audio.silenceContinuousLoops();
       }),
-      this.bus.on('audio:setSettings', ({ volume, muted }) => {
+      this.bus.on('audio:setSettings', ({ volume, muted, musicVolume, musicMuted }) => {
         this.audio.unlock();
-        this.audio.setSettings(volume, muted);
+        this.audio.setSettings(volume, muted, musicVolume, musicMuted);
+        if (this.started) this.audio.startMusic();
       }),
       this.bus.on('debug:resetSkater', () => this.resetSkater()),
       this.bus.on('debug:toggleHitboxes', () => {
@@ -308,6 +318,7 @@ export class GameEngine {
     this.loop?.stop();
     this.loop = null;
     this.keyboard.detach();
+    touchInput.detach();
     window.removeEventListener('keydown', this.onUserGesture);
     window.removeEventListener('pointerdown', this.onUserGesture);
     for (const u of this.unsubscribers) u();
@@ -415,7 +426,10 @@ export class GameEngine {
   private unlockAudioOnce(): void {
     const s = useGameStore.getState();
     const ok = this.audio.unlock();
-    this.audio.setSettings(s.soundVolume, s.soundMuted);
+    this.audio.setSettings(s.soundVolume, s.soundMuted, s.musicVolume, s.musicMuted);
+    if (this.started) {
+      this.audio.startMusic();
+    }
     if (!this.audioAnnounced) {
       this.audioAnnounced = true;
       this.bus.emit('audio:unlocked', { ok });
@@ -560,7 +574,9 @@ export class GameEngine {
     if (r.rampLaunched) {
       this.tricks.beginAir();
       this.skaterMesh?.onJump();
-      this.audio.playJump();
+      if (this.audio.playJump()) {
+        this.particles?.emitEasterEggCloud(p.x, p.y, p.z, -Math.sin(p.heading), -Math.cos(p.heading));
+      }
       this.awardTrick('ramp_launch', 'Трамплин', bs.rampLaunch);
       this.tryClaimCometOnTrick();
       this.bus.emit('skater:jump', { speed: p.speed });
@@ -570,7 +586,9 @@ export class GameEngine {
       this.input.consumeJump();
       this.tricks.beginAir();
       this.skaterMesh?.onJump();
-      this.audio.playJump();
+      if (this.audio.playJump()) {
+        this.particles?.emitEasterEggCloud(p.x, p.y, p.z, -Math.sin(p.heading), -Math.cos(p.heading));
+      }
       if (r.railJumped) {
         this.awardTrick('rail_transfer', 'Перепрыжка', bs.railTransfer);
       }

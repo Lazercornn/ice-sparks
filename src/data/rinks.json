@@ -56,7 +56,7 @@
           "name": "Заснеженные ёлки",
           "description": "Хвойная опушка вдоль северного берега пруда",
           "synergyTag": "+10% ко всем трюкам",
-          "cost": 350,
+          "cost": 360,
           "kind": "trees",
           "focus": { "x": -18.2, "y": 2.0, "z": -16.2 },
           "globalTrickBonus": 0.1,
@@ -68,7 +68,7 @@
           "name": "Изогнутые перила",
           "description": "Медная дуга сразу за вылетом первого трамплина",
           "synergyTag": "Гринд и перепрыжки",
-          "cost": 700,
+          "cost": 750,
           "kind": "rail",
           "focus": { "x": -9.4, "y": 0.65, "z": -7.3 },
           "globalTrickBonus": 0,
@@ -89,11 +89,11 @@
           "name": "Гирлянды вдоль борта",
           "description": "Тёплые огоньки по периметру снежного берега",
           "synergyTag": "+15% ко всем трюкам",
-          "cost": 1400,
+          "cost": 3500,
           "kind": "garlands",
           "focus": { "x": 0, "y": 1.0, "z": -18.6 },
           "globalTrickBonus": 0.15,
-          "passivePerSec": 4
+          "passivePerSec": 3
         },
         {
           "id": "slot_06_audience_benches",
@@ -101,11 +101,11 @@
           "name": "Лавочки со зрителями",
           "description": "Гости у бортика болеют за ваши длинные серии",
           "synergyTag": "Бонус Искр за комбо ×4+",
-          "cost": 2600,
+          "cost": 6800,
           "kind": "audience",
           "focus": { "x": 15.8, "y": 0.8, "z": -14.8 },
           "globalTrickBonus": 0.08,
-          "passivePerSec": 6,
+          "passivePerSec": 4,
           "audienceComboBonus": 0.2
         },
         {
@@ -113,12 +113,12 @@
           "order": 7,
           "name": "Световая арка",
           "description": "Сияющие ворота на восточном вираже катка",
-          "synergyTag": "Обновляет таймер комбо и даёт +1×",
-          "cost": 4800,
+          "synergyTag": "Обновляет таймер комбо и усиливает серию",
+          "cost": 13000,
           "kind": "arch",
           "focus": { "x": 10.0, "y": 1.6, "z": 1.6 },
           "globalTrickBonus": 0,
-          "passivePerSec": 8,
+          "passivePerSec": 5,
           "arch": {
             "id": "arch_east",
             "x": 10.0,
@@ -134,11 +134,11 @@
           "name": "Киоск с горячим какао",
           "description": "Уютный домик с тёплыми окнами и ароматом корицы",
           "synergyTag": "+20% ко всем трюкам",
-          "cost": 8500,
+          "cost": 24000,
           "kind": "kiosk",
           "focus": { "x": -12.4, "y": 1.6, "z": -21.8 },
           "globalTrickBonus": 0.2,
-          "passivePerSec": 14
+          "passivePerSec": 8
         },
         {
           "id": "slot_09_second_ramp",
@@ -146,7 +146,7 @@
           "name": "Второй трамплин",
           "description": "Высокий северо-восточный кикер для возврата в центр",
           "synergyTag": "Высокий вылет на 540°",
-          "cost": 15000,
+          "cost": 44000,
           "kind": "ramp",
           "focus": { "x": 8.2, "y": 0.55, "z": -10.2 },
           "globalTrickBonus": 0,
@@ -168,11 +168,11 @@
           "name": "Фонарная аллея (3 шт.)",
           "description": "Три золотых круга света вдоль северной и восточной дуги",
           "synergyTag": "3 круга света по +30% к очкам",
-          "cost": 26000,
+          "cost": 78000,
           "kind": "lantern_alley",
           "focus": { "x": 14.8, "y": 1.5, "z": -6.0 },
           "globalTrickBonus": 0.1,
-          "passivePerSec": 22,
+          "passivePerSec": 12,
           "lanternZoneMult": 1.3,
           "lanterns": [
             { "x": 0.3, "z": -14.0, "radius": 6.2 },
@@ -186,7 +186,7 @@
           "name": "Длинные дуговые перила",
           "description": "Скоростная S-линия вдоль восточного края катка",
           "synergyTag": "Длинный гринд и связка с аркой",
-          "cost": 45000,
+          "cost": 140000,
           "kind": "rail",
           "focus": { "x": 14.4, "y": 0.64, "z": 1.8 },
           "globalTrickBonus": 0,
@@ -208,11 +208,11 @@
           "name": "Снеговик-талисман и трибуна",
           "description": "Праздничная трибуна болельщиков и добрый снеговик",
           "synergyTag": "+25% к трюкам и усиление зрителей ×4+",
-          "cost": 75000,
+          "cost": 240000,
           "kind": "snowman_tribune",
           "focus": { "x": -21.8, "y": 1.6, "z": -8.8 },
           "globalTrickBonus": 0.25,
-          "passivePerSec": 36,
+          "passivePerSec": 18,
           "audienceComboBonus": 0.25
         },
         {
@@ -220,12 +220,12 @@
           "order": 13,
           "name": "Вторая световая арка",
           "description": "Северо-центральные ворота для бесконечных комбо-петель",
-          "synergyTag": "Обновляет таймер комбо и даёт +1×",
-          "cost": 120000,
+          "synergyTag": "Обновляет таймер комбо и усиливает серию",
+          "cost": 390000,
           "kind": "arch",
           "focus": { "x": -0.8, "y": 1.6, "z": -7.4 },
           "globalTrickBonus": 0,
-          "passivePerSec": 50,
+          "passivePerSec": 25,
           "arch": {
             "id": "arch_north_center",
             "x": -0.8,
@@ -241,11 +241,11 @@
           "name": "Главная фестивальная ёлка",
           "description": "Королева зимнего праздника, зажигающая салют и северное сияние",
           "synergyTag": "+40% к трюкам, салют и 100% сияние фестиваля!",
-          "cost": 200000,
+          "cost": 650000,
           "kind": "grand_tree",
           "focus": { "x": 0.0, "y": 3.8, "z": -22.8 },
           "globalTrickBonus": 0.4,
-          "passivePerSec": 85
+          "passivePerSec": 42
         }
       ]
     }

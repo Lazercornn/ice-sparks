@@ -31,6 +31,8 @@ export class ParticlePool {
   private readonly size = new Float32Array(POOL_SIZE);
   private readonly grav = new Float32Array(POOL_SIZE);
   private readonly drag = new Float32Array(POOL_SIZE);
+  /** 1 = мягкое облачко (плавно расширяется и растворяется), 0 = обычная искра/крошка. */
+  private readonly puffMode = new Uint8Array(POOL_SIZE);
 
   private cursor = 0;
   private hasLive = false;
@@ -252,6 +254,38 @@ export class ParticlePool {
     }
   }
 
+  /**
+   * Небольшое комичное облачко позади фигуристки при 5%-й пасхалке прыжка:
+   * 8 мягких частиц приглушённого салатово-болотного цвета (#8FA858 / #A3B86C),
+   * плавно расширяется, чуть поднимается вверх и растворяется за 0.8–1.0 с (0 аллокаций).
+   */
+  emitEasterEggCloud(x: number, y: number, z: number, backDirX: number, backDirZ: number): void {
+    const count = 8;
+    const baseX = x + backDirX * 0.34;
+    const baseY = y + 0.52;
+    const baseZ = z + backDirZ * 0.34;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.45;
+      const radial = 0.42 + Math.random() * 0.55;
+      const driftBack = 0.45 + Math.random() * 0.65;
+      const hex = i % 2 === 0 ? 0x8fa858 : 0xa3b86c;
+      this.spawn(
+        baseX + (Math.random() - 0.5) * 0.16,
+        baseY + (Math.random() - 0.5) * 0.12,
+        baseZ + (Math.random() - 0.5) * 0.16,
+        backDirX * driftBack + Math.cos(ang) * radial,
+        0.45 + Math.random() * 0.45,
+        backDirZ * driftBack + Math.sin(ang) * radial,
+        0.82 + Math.random() * 0.18,
+        0.13 + Math.random() * 0.055,
+        -0.38,
+        2.7,
+        hex,
+        1,
+      );
+    }
+  }
+
   update(dt: number): void {
     if (!this.hasLive && !this.colorDirty) return;
     const d = Math.min(dt, 0.05);
@@ -295,7 +329,16 @@ export class ParticlePool {
       this.py[i] = ny;
       this.pz[i] = nz;
 
-      const s = (this.size[i] ?? 0.04) * (1 - nextAge / lf);
+      const t = nextAge / lf;
+      let s: number;
+      if (this.puffMode[i] === 1) {
+        // Плавное расширение облачка от 0.55× до ~1.7× с мягким растворением к концу жизни.
+        const expand = 0.55 + 1.25 * Math.sin(Math.min(1, t * 1.35) * Math.PI * 0.5);
+        const dissolve = 1 - t * t;
+        s = (this.size[i] ?? 0.12) * expand * dissolve;
+      } else {
+        s = (this.size[i] ?? 0.04) * (1 - t);
+      }
       matArr[o] = s;
       matArr[o + 1] = 0;
       matArr[o + 2] = 0;
@@ -346,6 +389,7 @@ export class ParticlePool {
     grav: number,
     drag: number,
     hex: number,
+    puff = 0,
   ): void {
     const i = this.cursor;
     this.cursor = (i + 1) % POOL_SIZE;
@@ -360,6 +404,7 @@ export class ParticlePool {
     this.size[i] = size;
     this.grav[i] = grav;
     this.drag[i] = drag;
+    this.puffMode[i] = puff;
     this.scratchColor.setHex(hex);
     this.mesh.setColorAt(i, this.scratchColor);
     this.hasLive = true;

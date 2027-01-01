@@ -52,11 +52,11 @@ describe('EconomyFormulas: кривые стоимости, капы стато�
     expect(calcRinkProgress(allSlots, rink)).toBeCloseTo(1.0, 6);
 
     const topActiveMult = calcGlobalIncomeMultiplier('crystal', allSlots, rink);
-    expect(topActiveMult).toBeGreaterThan(28 * 2); // ×28 коньки × (>100% сумма декора)
+    expect(topActiveMult).toBeGreaterThan(9 * 2); // ×9.0 коньки × (>100% сумма декора)
 
     const topPassive = calcPassiveIncomePerSec('crystal', allSlots, rink);
-    // Одна хорошая 4-секундная связка на Кристальных коньках приносит > 8 000 Искр (> 2 000 Искр/с),
-    // а пассивный доход остаётся ~520 Искр/с (< 15% от активной игры).
+    // Одна хорошая 4-секундная связка на Кристальных коньках приносит > 2 600 Искр/с,
+    // а пассивный доход остаётся ~270 Искр/с (< 15% от активной игры).
     const activeComboPerSec = (130 * topActiveMult * 4) / 4;
     expect(topPassive).toBeGreaterThan(0);
     expect(topPassive).toBeLessThan(activeComboPerSec * 0.15);
@@ -109,7 +109,7 @@ describe('ProgressionService: покупки без отрицательного
     expect(qb.affordable).toBe(true);
 
     const rink = DEFAULT_RINKS.rinks[0]!;
-    state = { ...state, sparks: 2_000_000 };
+    state = { ...state, sparks: 3_000_000 };
     for (const slot of rink.slots) {
       const next = tryBuyRinkSlot(state, slot.id);
       expect(next).not.toBeNull();

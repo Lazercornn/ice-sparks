@@ -51,6 +51,8 @@ export function createDefaultSave(): SaveDataV1 {
     learnedSpin: 0,
     soundVolume: 0.8,
     soundMuted: false,
+    musicVolume: 0.55,
+    musicMuted: false,
   };
 }
 
@@ -109,6 +111,8 @@ export function sanitizeSaveData(raw: unknown): SaveDataV1 {
   const sanitizeHint = (v: unknown): number => (isFiniteNumber(v) ? Math.round(clamp(v, 0, 2)) : 0);
   const soundVolume = isFiniteNumber(raw.soundVolume) ? clamp(raw.soundVolume, 0, 1) : 0.8;
   const soundMuted = typeof raw.soundMuted === 'boolean' ? raw.soundMuted : false;
+  const musicVolume = isFiniteNumber(raw.musicVolume) ? clamp(raw.musicVolume, 0, 1) : 0.55;
+  const musicMuted = typeof raw.musicMuted === 'boolean' ? raw.musicMuted : false;
 
   return {
     version: CURRENT_SAVE_VERSION,
@@ -125,6 +129,8 @@ export function sanitizeSaveData(raw: unknown): SaveDataV1 {
     learnedSpin: sanitizeHint(raw.learnedSpin),
     soundVolume,
     soundMuted,
+    musicVolume,
+    musicMuted,
   };
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { gameBus } from '../core/gameBus';
 import { useGameStore } from '../economy/useGameStore';
 import type { DebugStats } from '../shared/types';
+import { getDevForceTouch, setDevForceTouch } from './TouchControls';
 
 const STATE_LABEL: Record<DebugStats['state'], string> = {
   grounded: 'на льду',
@@ -17,6 +18,7 @@ const STATE_LABEL: Record<DebugStats['state'], string> = {
 export function DebugOverlay() {
   const [open, setOpen] = useState(false);
   const [stats, setStats] = useState<DebugStats | null>(null);
+  const [forceTouch, setForceTouch] = useState(() => getDevForceTouch());
   const sparks = useGameStore((s) => s.sparks);
 
   useEffect(() => {
@@ -109,6 +111,17 @@ export function DebugOverlay() {
           onClick={() => gameBus.emit('debug:toggleHitboxes', {})}
         >
           Хитбоксы и сплайны
+        </button>
+        <button
+          type="button"
+          className="rounded bg-emerald-500/25 px-2 py-1 text-[11px] text-emerald-200 hover:bg-emerald-500/35"
+          onClick={() => {
+            const next = !getDevForceTouch();
+            setDevForceTouch(next);
+            setForceTouch(next);
+          }}
+        >
+          Тач-кнопки: {forceTouch ? 'вкл' : 'авто'}
         </button>
         <button
           type="button"
